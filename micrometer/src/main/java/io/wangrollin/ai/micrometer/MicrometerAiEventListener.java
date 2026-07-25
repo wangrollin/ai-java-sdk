@@ -9,6 +9,7 @@ import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryEvent;
 
 import java.util.Objects;
 
@@ -92,6 +93,15 @@ public final class MicrometerAiEventListener implements AiEventListener {
                 "failed",
                 status,
                 event.exceptionType())).record(event.duration());
+    }
+
+    @Override
+    public void requestRetryScheduled(AiRetryEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        Tags tags = requestTags(event.operation(), event.model(), event.stream())
+                .and("source", event.delaySource().name(), "status", statusTag(event.statusCode()));
+        counter("retries.scheduled", tags).increment();
+        timer("retries.delay", tags).record(event.delay());
     }
 
     private void recordUsage(ChatUsage usage, Tags tags) {

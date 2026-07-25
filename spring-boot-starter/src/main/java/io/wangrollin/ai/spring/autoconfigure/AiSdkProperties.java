@@ -194,6 +194,15 @@ public class AiSdkProperties {
          */
         private Duration maxDelay = Duration.ofSeconds(2);
 
+        /** Whether to honor standard provider Retry-After response headers. */
+        private boolean respectRetryAfter = true;
+
+        /** Maximum delay accepted from a provider Retry-After header. */
+        private Duration maxRetryAfter = Duration.ofSeconds(60);
+
+        /** Proportional local-backoff jitter between zero and one. */
+        private double jitterFactor;
+
         /**
          * HTTP statuses that should be retried before the attempt limit.
          */
@@ -229,6 +238,30 @@ public class AiSdkProperties {
 
         public void setMaxDelay(Duration maxDelay) {
             this.maxDelay = maxDelay;
+        }
+
+        public boolean isRespectRetryAfter() {
+            return respectRetryAfter;
+        }
+
+        public void setRespectRetryAfter(boolean respectRetryAfter) {
+            this.respectRetryAfter = respectRetryAfter;
+        }
+
+        public Duration getMaxRetryAfter() {
+            return maxRetryAfter;
+        }
+
+        public void setMaxRetryAfter(Duration maxRetryAfter) {
+            this.maxRetryAfter = maxRetryAfter;
+        }
+
+        public double getJitterFactor() {
+            return jitterFactor;
+        }
+
+        public void setJitterFactor(double jitterFactor) {
+            this.jitterFactor = jitterFactor;
         }
 
         public Set<Integer> getStatusCodes() {

@@ -40,4 +40,13 @@ public interface AiEventListener {
      */
     default void requestFailed(AiFailureEvent event) {
     }
+
+    /**
+     * Called after a retryable failure has scheduled the next HTTP attempt and
+     * before the SDK waits for the effective retry delay.
+     *
+     * @param event safe retry scheduling metadata
+     */
+    default void requestRetryScheduled(AiRetryEvent event) {
+    }
 }

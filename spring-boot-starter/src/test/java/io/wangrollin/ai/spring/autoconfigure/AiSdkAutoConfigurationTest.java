@@ -27,10 +27,12 @@ import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -271,6 +273,28 @@ class AiSdkAutoConfigurationTest {
 
                     assertEquals("ok", text);
                     assertEquals(2, attempts.get());
+                });
+    }
+
+    @Test
+    void bindsSmartRetryConfiguration() throws Exception {
+        startServer(exchange -> respond(exchange, 200, """
+                {"choices":[{"message":{"content":"ok"}}]}
+                """));
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues(
+                        "ai.sdk.retry.enabled=true",
+                        "ai.sdk.retry.respect-retry-after=false",
+                        "ai.sdk.retry.max-retry-after=15s",
+                        "ai.sdk.retry.jitter-factor=0.4")
+                .run(context -> {
+                    AiSdkProperties.Retry retry = context.getBean(AiSdkProperties.class).getRetry();
+
+                    assertFalse(retry.isRespectRetryAfter());
+                    assertEquals(Duration.ofSeconds(15), retry.getMaxRetryAfter());
+                    assertEquals(0.4, retry.getJitterFactor());
                 });
     }
 

@@ -10,6 +10,8 @@ import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryEvent;
+import io.wangrollin.ai.event.RetryDelaySource;
 import org.junit.jupiter.api.Test;
 
 import javax.net.ssl.SSLContext;
@@ -27,8 +29,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -114,6 +120,108 @@ class AiHttpExecutorTest {
         assertEquals(AiException.class.getName(), events.failed.get(0).exceptionType());
     }
 
+    @Test
+    void honorsAndCapsRetryAfterDeltaSecondsBeforeNextAttempt() {
+        RecordingAiEventListener events = new RecordingAiEventListener();
+        List<Duration> sleeps = new ArrayList<>();
+        AiHttpExecutor executor = executor(
+                new SequencedHttpClient(
+                        responseWithRetryAfter(429, "{}", "120"),
+                        new SimpleResponse<>(200, "{}")),
+                events,
+                RetryPolicy.builder()
+                        .maxAttempts(2)
+                        .initialDelay(Duration.ofMillis(100))
+                        .maxDelay(Duration.ofSeconds(2))
+                        .maxRetryAfter(Duration.ofSeconds(60))
+                        .build(),
+                Clock.systemUTC(),
+                () -> 0.5,
+                sleeps::add);
+
+        executor.send(spec(), HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(List.of(Duration.ofSeconds(60)), sleeps);
+        assertEquals(1, events.retries.size());
+        assertEquals(RetryDelaySource.RETRY_AFTER, events.retries.get(0).delaySource());
+        assertEquals(Duration.ofSeconds(60), events.retries.get(0).delay());
+        assertEquals(List.of("started:1", "failed:1", "retry:2", "started:2"), events.order);
+    }
+
+    @Test
+    void parsesRetryAfterDateRelativeToInjectedClock() {
+        Instant now = Instant.parse("2026-07-25T12:00:00Z");
+        List<Duration> sleeps = new ArrayList<>();
+        AiHttpExecutor executor = executor(
+                new SequencedHttpClient(
+                        responseWithRetryAfter(503, "{}", "Sat, 25 Jul 2026 12:00:30 GMT"),
+                        new SimpleResponse<>(200, "{}")),
+                new RecordingAiEventListener(),
+                RetryPolicy.builder().maxAttempts(2).build(),
+                Clock.fixed(now, ZoneOffset.UTC),
+                () -> 0.5,
+                sleeps::add);
+
+        executor.send(spec(), HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(List.of(Duration.ofSeconds(30)), sleeps);
+    }
+
+    @Test
+    void invalidRetryAfterFallsBackToJitteredLocalBackoff() {
+        RecordingAiEventListener events = new RecordingAiEventListener();
+        List<Duration> sleeps = new ArrayList<>();
+        AiHttpExecutor executor = executor(
+                new SequencedHttpClient(
+                        responseWithRetryAfter(503, "{}", "not-a-delay"),
+                        new SimpleResponse<>(200, "{}")),
+                events,
+                RetryPolicy.builder()
+                        .maxAttempts(2)
+                        .initialDelay(Duration.ofMillis(200))
+                        .maxDelay(Duration.ofSeconds(2))
+                        .jitterFactor(1.0)
+                        .build(),
+                Clock.systemUTC(),
+                () -> 0.25,
+                sleeps::add);
+
+        executor.send(spec(), HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(List.of(Duration.ofMillis(50)), sleeps);
+        assertEquals(RetryDelaySource.EXPONENTIAL_BACKOFF, events.retries.get(0).delaySource());
+    }
+
+    @Test
+    void interruptedRetryDelayRestoresInterruptAndStopsBeforeNextAttempt() {
+        RecordingAiEventListener events = new RecordingAiEventListener();
+        AiHttpExecutor executor = executor(
+                new SequencedHttpClient(new SimpleResponse<>(503, "{}")),
+                events,
+                RetryPolicy.builder()
+                        .maxAttempts(2)
+                        .initialDelay(Duration.ofMillis(1))
+                        .maxDelay(Duration.ofMillis(1))
+                        .build(),
+                Clock.systemUTC(),
+                () -> 0.5,
+                delay -> {
+                    throw new InterruptedException("test interruption");
+                });
+
+        try {
+            AiException exception = assertThrows(AiException.class, () ->
+                    executor.send(spec(), HttpResponse.BodyHandlers.ofString()));
+
+            assertTrue(exception.getMessage().contains("Chat request was interrupted"));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals(1, events.started.size());
+            assertEquals(1, events.retries.size());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     private static AiHttpExecutor executor(
             HttpClient httpClient,
             AiEventListener eventListener,
@@ -126,6 +234,25 @@ class AiHttpExecutorTest {
                 diagnosticsListener,
                 AiRedactionPolicy.defaultPolicy(),
                 BASE_URI);
+    }
+
+    private static AiHttpExecutor executor(
+            HttpClient httpClient,
+            RecordingAiEventListener eventListener,
+            RetryPolicy retryPolicy,
+            Clock clock,
+            java.util.function.DoubleSupplier random,
+            AiHttpExecutor.RetrySleeper sleeper) {
+        return new AiHttpExecutor(
+                httpClient,
+                retryPolicy,
+                eventListener,
+                AiPayloadDiagnosticsListener.NOOP,
+                AiRedactionPolicy.defaultPolicy(),
+                BASE_URI,
+                clock,
+                random,
+                sleeper);
     }
 
     private static RetryPolicy retryPolicy(int maxAttempts) {
@@ -151,14 +278,23 @@ class AiHttpExecutorTest {
                 "{\"messages\":[{\"content\":\"secret prompt\"}]}");
     }
 
+    private static <T> SimpleResponse<T> responseWithRetryAfter(int statusCode, T body, String retryAfter) {
+        return new SimpleResponse<>(statusCode, body, HttpHeaders.of(
+                Map.of("Retry-After", List.of(retryAfter)),
+                (name, value) -> true));
+    }
+
     private static final class RecordingAiEventListener implements AiEventListener {
         private final List<AiRequestEvent> started = new ArrayList<>();
         private final List<AiResponseEvent> succeeded = new ArrayList<>();
         private final List<AiFailureEvent> failed = new ArrayList<>();
+        private final List<AiRetryEvent> retries = new ArrayList<>();
+        private final List<String> order = new ArrayList<>();
 
         @Override
         public void requestStarted(AiRequestEvent event) {
             started.add(event);
+            order.add("started:" + event.attempt());
         }
 
         @Override
@@ -169,6 +305,13 @@ class AiHttpExecutorTest {
         @Override
         public void requestFailed(AiFailureEvent event) {
             failed.add(event);
+            order.add("failed:" + event.attempt());
+        }
+
+        @Override
+        public void requestRetryScheduled(AiRetryEvent event) {
+            retries.add(event);
+            order.add("retry:" + event.nextAttempt());
         }
     }
 
@@ -278,7 +421,11 @@ class AiHttpExecutorTest {
         }
     }
 
-    private record SimpleResponse<T>(int statusCode, T body) implements HttpResponse<T> {
+    private record SimpleResponse<T>(int statusCode, T body, HttpHeaders headers) implements HttpResponse<T> {
+        private SimpleResponse(int statusCode, T body) {
+            this(statusCode, body, HttpHeaders.of(Map.of(), (name, value) -> true));
+        }
+
         @Override
         public HttpRequest request() {
             return null;
@@ -287,11 +434,6 @@ class AiHttpExecutorTest {
         @Override
         public Optional<HttpResponse<T>> previousResponse() {
             return Optional.empty();
-        }
-
-        @Override
-        public HttpHeaders headers() {
-            return HttpHeaders.of(java.util.Map.of(), (name, value) -> true);
         }
 
         @Override

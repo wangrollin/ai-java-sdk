@@ -89,6 +89,32 @@ class LoggingAiEventListenerTest {
     }
 
     @Test
+    void logsRetrySchedulingWithEffectiveSafeDelayMetadata() {
+        RecordingLogger logger = new RecordingLogger();
+        LoggingAiEventListener listener = LoggingAiEventListener.create(logger);
+
+        listener.requestRetryScheduled(new AiRetryEvent(
+                "chat",
+                "test-model",
+                BASE_URI,
+                "/chat/completions",
+                false,
+                1,
+                2,
+                429,
+                Duration.ofSeconds(3),
+                RetryDelaySource.RETRY_AFTER));
+
+        LoggedEntry entry = logger.entries.get(0);
+        assertEquals(Level.INFO, entry.level());
+        assertTrue(entry.message().contains("event=ai.request.retry.scheduled"));
+        assertTrue(entry.message().contains("nextAttempt=2"));
+        assertTrue(entry.message().contains("delayMs=3000"));
+        assertTrue(entry.message().contains("delaySource=RETRY_AFTER"));
+        assertFalse(entry.message().contains("raw-header"));
+    }
+
+    @Test
     void canDisableStartedEventsAndCustomizeLevels() {
         RecordingLogger logger = new RecordingLogger();
         LoggingAiEventListener listener = LoggingAiEventListener.builder()
@@ -96,6 +122,7 @@ class LoggingAiEventListenerTest {
                 .logStartedEvents(false)
                 .succeededLevel(Level.DEBUG)
                 .failedLevel(Level.ERROR)
+                .retryScheduledLevel(Level.TRACE)
                 .build();
 
         listener.requestStarted(new AiRequestEvent(

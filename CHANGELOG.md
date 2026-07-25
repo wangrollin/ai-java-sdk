@@ -13,6 +13,9 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
   diagnostics, and the opt-in live compatibility probe.
 - A compiled Spring Boot knowledge-base RAG example using a synthetic corpus, in-memory cosine
   retrieval, grounded chat generation, and deterministic fake-client tests.
+- Smart retry scheduling with standard `Retry-After` support, an independent provider-delay cap,
+  configurable local-backoff jitter, and safe retry lifecycle events across logging, metrics, and
+  tracing integrations.
 
 ### Changed
 
@@ -23,6 +26,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
   arguments, and credentials.
 - The full reactor now has a dedicated Spring Boot 3.5 compatibility profile and CI path alongside
   the default Spring Boot 4 build.
+- Spring Boot retry properties now expose `respect-retry-after`, `max-retry-after`, and
+  `jitter-factor` while keeping retries disabled by default.
 
 ## [0.2.0] - 2026-07-17
 

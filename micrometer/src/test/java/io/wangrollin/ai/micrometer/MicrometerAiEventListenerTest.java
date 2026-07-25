@@ -7,6 +7,8 @@ import io.wangrollin.ai.chat.ChatUsage;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryEvent;
+import io.wangrollin.ai.event.RetryDelaySource;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
@@ -55,6 +57,17 @@ class MicrometerAiEventListenerTest {
                 Duration.ofMillis(13),
                 "provider",
                 "HTTP status 503"));
+        listener.requestRetryScheduled(new AiRetryEvent(
+                "response.stream",
+                "request-model",
+                BASE_URI,
+                "/responses",
+                true,
+                2,
+                3,
+                503,
+                Duration.ofMillis(250),
+                RetryDelaySource.RETRY_AFTER));
 
         assertEquals(1.0, registry.get("ai.sdk.requests.started")
                 .tag("operation", "chat")
@@ -78,6 +91,15 @@ class MicrometerAiEventListenerTest {
         assertEquals(3.0, counter(registry, "ai.sdk.tokens.prompt").count());
         assertEquals(4.0, counter(registry, "ai.sdk.tokens.completion").count());
         assertEquals(7.0, counter(registry, "ai.sdk.tokens.total").count());
+        assertEquals(1.0, registry.get("ai.sdk.retries.scheduled")
+                .tag("source", "RETRY_AFTER")
+                .tag("status", "503")
+                .counter()
+                .count());
+        assertEquals(Duration.ofMillis(250).toNanos(), registry.get("ai.sdk.retries.delay")
+                .tag("source", "RETRY_AFTER")
+                .timer()
+                .totalTime(java.util.concurrent.TimeUnit.NANOSECONDS));
     }
 
     @Test

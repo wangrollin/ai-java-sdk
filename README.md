@@ -501,11 +501,20 @@ AiClient client = AiClient.builder()
         .maxAttempts(3)
         .initialDelay(Duration.ofMillis(200))
         .maxDelay(Duration.ofSeconds(2))
+        .respectRetryAfter(true)
+        .maxRetryAfter(Duration.ofSeconds(60))
+        .jitterFactor(0.25)
         .build())
     .build();
 ```
 
 Streaming requests only retry failures that happen before a successful response stream is returned. Once stream consumption begins, malformed events or read failures are surfaced to the caller without replaying the request.
+
+When enabled, retryable responses honor a standard `Retry-After` header up to the configured
+`maxRetryAfter` cap. Local exponential backoff can use proportional jitter (`0.0` keeps the
+delay deterministic and `1.0` enables full jitter); provider-directed delays are not jittered.
+Retry scheduling is exposed through the safe `AiEventListener` lifecycle without including raw
+headers or response bodies.
 
 ## Responses API
 
@@ -694,6 +703,9 @@ ai.sdk.retry.enabled=true
 ai.sdk.retry.max-attempts=3
 ai.sdk.retry.initial-delay=200ms
 ai.sdk.retry.max-delay=2s
+ai.sdk.retry.respect-retry-after=true
+ai.sdk.retry.max-retry-after=60s
+ai.sdk.retry.jitter-factor=0.0
 ai.sdk.retry.status-codes=429,500,502,503,504
 ```
 

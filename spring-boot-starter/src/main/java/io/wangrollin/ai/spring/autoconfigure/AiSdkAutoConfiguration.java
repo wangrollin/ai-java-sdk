@@ -66,7 +66,10 @@ public class AiSdkAutoConfiguration {
         RetryPolicy.Builder builder = RetryPolicy.builder()
                 .maxAttempts(retry.getMaxAttempts())
                 .initialDelay(retry.getInitialDelay())
-                .maxDelay(retry.getMaxDelay());
+                .maxDelay(retry.getMaxDelay())
+                .respectRetryAfter(retry.isRespectRetryAfter())
+                .maxRetryAfter(retry.getMaxRetryAfter())
+                .jitterFactor(retry.getJitterFactor());
         Set<Integer> statusCodes = retry.getStatusCodes();
         if (statusCodes != null) {
             builder.retryableStatusCodes(statusCodes);

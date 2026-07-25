@@ -24,12 +24,15 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
     private long promptTokens;
     private long completionTokens;
     private long totalTokens;
+    private long retryScheduledCount;
+    private Duration totalRetryDelay = Duration.ZERO;
     private final Map<String, Long> startedByOperation = new HashMap<>();
     private final Map<String, Long> succeededByOperation = new HashMap<>();
     private final Map<String, Long> failedByOperation = new HashMap<>();
     private final Map<String, Long> terminalByModel = new HashMap<>();
     private final Map<Integer, Long> terminalByStatusCode = new HashMap<>();
     private final Map<String, Long> failuresByExceptionType = new HashMap<>();
+    private final Map<RetryDelaySource, Long> retriesByDelaySource = new HashMap<>();
 
     /**
      * Creates an empty in-memory metrics listener.
@@ -71,6 +74,14 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
         increment(failuresByExceptionType, event.exceptionType());
     }
 
+    @Override
+    public synchronized void requestRetryScheduled(AiRetryEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        retryScheduledCount++;
+        totalRetryDelay = totalRetryDelay.plus(event.delay());
+        increment(retriesByDelaySource, event.delaySource());
+    }
+
     /**
      * Returns an immutable point-in-time snapshot of all collected metrics.
      *
@@ -90,7 +101,10 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
                 failedByOperation,
                 terminalByModel,
                 terminalByStatusCode,
-                failuresByExceptionType);
+                failuresByExceptionType,
+                retryScheduledCount,
+                totalRetryDelay,
+                retriesByDelaySource);
     }
 
     /**
@@ -105,12 +119,15 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
         promptTokens = 0;
         completionTokens = 0;
         totalTokens = 0;
+        retryScheduledCount = 0;
+        totalRetryDelay = Duration.ZERO;
         startedByOperation.clear();
         succeededByOperation.clear();
         failedByOperation.clear();
         terminalByModel.clear();
         terminalByStatusCode.clear();
         failuresByExceptionType.clear();
+        retriesByDelaySource.clear();
     }
 
     private void addUsage(ChatUsage usage) {

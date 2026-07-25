@@ -11,6 +11,8 @@ import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryEvent;
+import io.wangrollin.ai.event.RetryDelaySource;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
@@ -33,6 +35,9 @@ class OpenTelemetryAiEventListenerTest {
     private static final AttributeKey<String> AI_FINISH_REASON = AttributeKey.stringKey("ai.finish_reason");
     private static final AttributeKey<Long> HTTP_STATUS = AttributeKey.longKey("http.response.status_code");
     private static final AttributeKey<String> EXCEPTION_TYPE = AttributeKey.stringKey("exception.type");
+    private static final AttributeKey<Long> NEXT_ATTEMPT = AttributeKey.longKey("ai.retry.next_attempt");
+    private static final AttributeKey<Long> RETRY_DELAY_MS = AttributeKey.longKey("ai.retry.delay_ms");
+    private static final AttributeKey<String> RETRY_DELAY_SOURCE = AttributeKey.stringKey("ai.retry.delay_source");
 
     @Test
     void createsSuccessSpanWithSafeOperationalAttributes() {
@@ -134,6 +139,34 @@ class OpenTelemetryAiEventListenerTest {
         SpanData span = telemetry.onlySpan();
         assertFalse(span.getAttributes().asMap().containsKey(HTTP_STATUS));
         assertEquals("transport", span.getAttributes().get(EXCEPTION_TYPE));
+    }
+
+    @Test
+    void createsRetrySchedulingSpanWithSafeBoundedAttributes() {
+        TestTelemetry telemetry = TestTelemetry.create();
+        OpenTelemetryAiEventListener listener = OpenTelemetryAiEventListener.create(telemetry.openTelemetry());
+
+        listener.requestRetryScheduled(new AiRetryEvent(
+                "embedding",
+                "test-model",
+                BASE_URI,
+                "/embeddings",
+                false,
+                1,
+                2,
+                429,
+                Duration.ofSeconds(2),
+                RetryDelaySource.RETRY_AFTER));
+
+        SpanData span = telemetry.onlySpan();
+        assertEquals("ai.sdk.retry", span.getName());
+        assertEquals(StatusCode.OK, span.getStatus().getStatusCode());
+        assertEquals(1L, span.getAttributes().get(AI_ATTEMPT));
+        assertEquals(2L, span.getAttributes().get(NEXT_ATTEMPT));
+        assertEquals(2000L, span.getAttributes().get(RETRY_DELAY_MS));
+        assertEquals("RETRY_AFTER", span.getAttributes().get(RETRY_DELAY_SOURCE));
+        assertEquals(429L, span.getAttributes().get(HTTP_STATUS));
+        assertFalse(span.getAttributes().asMap().values().contains("/embeddings"));
     }
 
     @Test

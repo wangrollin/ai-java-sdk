@@ -29,6 +29,8 @@ Completion criteria:
 
 - `AiEmbeddingClient` supports batch input, model overrides, optional dimensions, ordered vectors,
   usage metadata, retry/error behavior, and redacted diagnostics.
+- Retry handling supports standard `Retry-After` hints with a separate 60-second default cap,
+  opt-in proportional jitter, and safe scheduling events consumed by all telemetry modules.
 - Spring Boot, `FakeAiClient`, compatibility probes, and lifecycle telemetry support Embeddings.
 - A compiled Spring Boot example demonstrates synthetic corpus indexing, cosine retrieval, grounded
   generation, and deterministic fake-client tests.
@@ -43,6 +45,11 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 `v0.2.0` release gate.
 
 ## Recent Progress
+
+- 2026-07-25: Extended the v0.3.0 production control plane with bounded `Retry-After` parsing,
+  configurable local-backoff jitter, Spring Boot properties, and retry scheduling events for logs,
+  in-memory metrics, Micrometer, and OpenTelemetry. Deterministic tests cover delta-seconds,
+  HTTP-date, invalid-header fallback, interruption, event ordering, and safe telemetry fields.
 
 - 2026-07-24: Added a dedicated default Embedding model to the core builder and Spring Boot
   configuration. Request-level model overrides remain highest precedence, while configurations that
@@ -128,7 +135,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Next Candidates
 
-1. Complete deterministic M4 verification and prepare the `v0.3.0` GitHub Release.
+1. Complete deterministic M4 verification, including smart retry coverage, and prepare the
+   `v0.3.0` GitHub Release.
 2. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 3. Evaluate durable vector-store integration only after real application feedback identifies a
    stable abstraction boundary.

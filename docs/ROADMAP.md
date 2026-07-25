@@ -80,6 +80,8 @@ Focus areas:
   for embedding calls.
 - A compiled Spring Boot example that embeds a synthetic corpus, performs in-memory cosine retrieval,
   and builds a grounded chat request without introducing a vector-store abstraction.
+- Production retry controls that honor bounded `Retry-After` hints, support opt-in jitter, and emit
+  safe retry scheduling telemetry.
 - Prepare and verify the `0.3.0-SNAPSHOT` development line before a later GitHub Release.
 
 Completion criteria:

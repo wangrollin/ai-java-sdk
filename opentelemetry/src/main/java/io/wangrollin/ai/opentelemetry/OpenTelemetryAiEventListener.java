@@ -9,6 +9,7 @@ import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryEvent;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -35,6 +36,9 @@ public final class OpenTelemetryAiEventListener implements AiEventListener {
     private static final String ATTRIBUTE_FINISH_REASON = "ai.finish_reason";
     private static final String ATTRIBUTE_STATUS_CODE = "http.response.status_code";
     private static final String ATTRIBUTE_EXCEPTION_TYPE = "exception.type";
+    private static final String ATTRIBUTE_NEXT_ATTEMPT = "ai.retry.next_attempt";
+    private static final String ATTRIBUTE_RETRY_DELAY_MS = "ai.retry.delay_ms";
+    private static final String ATTRIBUTE_RETRY_DELAY_SOURCE = "ai.retry.delay_source";
 
     private final Tracer tracer;
 
@@ -123,6 +127,30 @@ public final class OpenTelemetryAiEventListener implements AiEventListener {
             span.setStatus(StatusCode.ERROR);
         } finally {
             span.end(endEpochNanos, TimeUnit.NANOSECONDS);
+        }
+    }
+
+    @Override
+    public void requestRetryScheduled(AiRetryEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        long epochNanos = currentEpochNanos();
+        SpanBuilder spanBuilder = tracer.spanBuilder("ai.sdk.retry")
+                .setStartTimestamp(epochNanos, TimeUnit.NANOSECONDS)
+                .setAttribute(ATTRIBUTE_OPERATION, event.operation())
+                .setAttribute(ATTRIBUTE_MODEL, event.model())
+                .setAttribute(ATTRIBUTE_STREAM, event.stream())
+                .setAttribute(ATTRIBUTE_ATTEMPT, event.failedAttempt())
+                .setAttribute(ATTRIBUTE_NEXT_ATTEMPT, event.nextAttempt())
+                .setAttribute(ATTRIBUTE_RETRY_DELAY_MS, event.delay().toMillis())
+                .setAttribute(ATTRIBUTE_RETRY_DELAY_SOURCE, event.delaySource().name());
+        if (event.statusCode() != null) {
+            spanBuilder.setAttribute(ATTRIBUTE_STATUS_CODE, event.statusCode());
+        }
+        Span span = spanBuilder.startSpan();
+        try {
+            span.setStatus(StatusCode.OK);
+        } finally {
+            span.end(epochNanos, TimeUnit.NANOSECONDS);
         }
     }
 

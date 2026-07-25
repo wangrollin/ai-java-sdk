@@ -41,6 +41,17 @@ class InMemoryAiMetricsListenerTest {
                 "/chat/completions",
                 false,
                 2));
+        listener.requestRetryScheduled(new AiRetryEvent(
+                "chat",
+                "test-model",
+                BASE_URI,
+                "/chat/completions",
+                false,
+                1,
+                2,
+                503,
+                Duration.ofMillis(50),
+                RetryDelaySource.EXPONENTIAL_BACKOFF));
         listener.requestSucceeded(new AiResponseEvent(
                 "chat",
                 "provider-model",
@@ -70,6 +81,9 @@ class InMemoryAiMetricsListenerTest {
         assertEquals(1, snapshot.terminalByStatusCode().get(503));
         assertEquals(1, snapshot.terminalByStatusCode().get(200));
         assertEquals(1, snapshot.failuresByExceptionType().get("provider"));
+        assertEquals(1, snapshot.retryScheduledCount());
+        assertEquals(Duration.ofMillis(50), snapshot.totalRetryDelay());
+        assertEquals(1, snapshot.retriesByDelaySource().get(RetryDelaySource.EXPONENTIAL_BACKOFF));
 
         assertThrows(UnsupportedOperationException.class, () -> snapshot.startedByOperation().put("stream", 1L));
     }
@@ -91,6 +105,8 @@ class InMemoryAiMetricsListenerTest {
         assertEquals(0, snapshot.startedCount());
         assertEquals(0, snapshot.succeededCount());
         assertEquals(0, snapshot.failedCount());
+        assertEquals(0, snapshot.retryScheduledCount());
+        assertEquals(Duration.ZERO, snapshot.totalRetryDelay());
         assertEquals(Duration.ZERO, snapshot.totalDuration());
         assertEquals(0, snapshot.startedByOperation().size());
     }

@@ -8,17 +8,24 @@ import java.util.Set;
  */
 public final class RetryPolicy {
     private static final Set<Integer> DEFAULT_RETRYABLE_STATUS_CODES = Set.of(429, 500, 502, 503, 504);
+    private static final Duration DEFAULT_MAX_RETRY_AFTER = Duration.ofSeconds(60);
 
     private final int maxAttempts;
     private final Duration initialDelay;
     private final Duration maxDelay;
     private final Set<Integer> retryableStatusCodes;
+    private final boolean respectRetryAfter;
+    private final Duration maxRetryAfter;
+    private final double jitterFactor;
 
     private RetryPolicy(Builder builder) {
         this.maxAttempts = builder.maxAttempts;
         this.initialDelay = builder.initialDelay;
         this.maxDelay = builder.maxDelay;
         this.retryableStatusCodes = Set.copyOf(builder.retryableStatusCodes);
+        this.respectRetryAfter = builder.respectRetryAfter;
+        this.maxRetryAfter = builder.maxRetryAfter;
+        this.jitterFactor = builder.jitterFactor;
 
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("maxAttempts must be positive");
@@ -27,6 +34,10 @@ public final class RetryPolicy {
         requireNonNegative(maxDelay, "maxDelay");
         if (initialDelay.compareTo(maxDelay) > 0) {
             throw new IllegalArgumentException("initialDelay must not be greater than maxDelay");
+        }
+        requireNonNegative(maxRetryAfter, "maxRetryAfter");
+        if (!Double.isFinite(jitterFactor) || jitterFactor < 0.0 || jitterFactor > 1.0) {
+            throw new IllegalArgumentException("jitterFactor must be between 0.0 and 1.0");
         }
     }
 
@@ -99,6 +110,36 @@ public final class RetryPolicy {
     }
 
     /**
+     * Returns whether standard {@code Retry-After} response headers should
+     * override local exponential backoff for retryable responses.
+     *
+     * @return whether provider retry hints are enabled
+     */
+    public boolean respectRetryAfter() {
+        return respectRetryAfter;
+    }
+
+    /**
+     * Returns the maximum accepted delay from a {@code Retry-After} header.
+     *
+     * @return maximum provider-directed retry delay
+     */
+    public Duration maxRetryAfter() {
+        return maxRetryAfter;
+    }
+
+    /**
+     * Returns the proportional jitter applied to local exponential backoff.
+     * A value of {@code 0.0} is deterministic and {@code 1.0} enables full
+     * jitter between zero and the calculated backoff.
+     *
+     * @return jitter factor between zero and one
+     */
+    public double jitterFactor() {
+        return jitterFactor;
+    }
+
+    /**
      * Checks whether a response status is retryable.
      *
      * @param statusCode HTTP response status
@@ -143,6 +184,9 @@ public final class RetryPolicy {
         private Duration initialDelay = Duration.ofMillis(200);
         private Duration maxDelay = Duration.ofSeconds(2);
         private Set<Integer> retryableStatusCodes = DEFAULT_RETRYABLE_STATUS_CODES;
+        private boolean respectRetryAfter = true;
+        private Duration maxRetryAfter = DEFAULT_MAX_RETRY_AFTER;
+        private double jitterFactor;
 
         private Builder() {
         }
@@ -191,6 +235,44 @@ public final class RetryPolicy {
                 throw new IllegalArgumentException("retryableStatusCodes must not be null");
             }
             this.retryableStatusCodes = Set.copyOf(retryableStatusCodes);
+            return this;
+        }
+
+        /**
+         * Configures whether retryable responses can direct the next delay via
+         * the standard HTTP {@code Retry-After} header.
+         *
+         * @param respectRetryAfter whether to honor provider retry hints
+         * @return this builder
+         */
+        public Builder respectRetryAfter(boolean respectRetryAfter) {
+            this.respectRetryAfter = respectRetryAfter;
+            return this;
+        }
+
+        /**
+         * Sets an independent upper bound for delays supplied through
+         * {@code Retry-After}. This avoids incorrectly truncating provider
+         * rate-limit guidance to the usually shorter exponential-backoff cap.
+         *
+         * @param maxRetryAfter non-negative provider-directed delay cap
+         * @return this builder
+         */
+        public Builder maxRetryAfter(Duration maxRetryAfter) {
+            this.maxRetryAfter = maxRetryAfter;
+            return this;
+        }
+
+        /**
+         * Sets proportional jitter for local exponential backoff. The actual
+         * delay is selected from {@code [base * (1 - factor), base]}.
+         * Provider-directed {@code Retry-After} delays are never jittered.
+         *
+         * @param jitterFactor value between {@code 0.0} and {@code 1.0}
+         * @return this builder
+         */
+        public Builder jitterFactor(double jitterFactor) {
+            this.jitterFactor = jitterFactor;
             return this;
         }
 

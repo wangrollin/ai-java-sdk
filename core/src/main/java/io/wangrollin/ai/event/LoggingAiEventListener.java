@@ -22,6 +22,7 @@ public final class LoggingAiEventListener implements AiEventListener {
     private final Level startedLevel;
     private final Level succeededLevel;
     private final Level failedLevel;
+    private final Level retryScheduledLevel;
     private final boolean logStartedEvents;
 
     private LoggingAiEventListener(Builder builder) {
@@ -29,6 +30,7 @@ public final class LoggingAiEventListener implements AiEventListener {
         this.startedLevel = builder.startedLevel;
         this.succeededLevel = builder.succeededLevel;
         this.failedLevel = builder.failedLevel;
+        this.retryScheduledLevel = builder.retryScheduledLevel;
         this.logStartedEvents = builder.logStartedEvents;
     }
 
@@ -113,6 +115,25 @@ public final class LoggingAiEventListener implements AiEventListener {
                 .toString());
     }
 
+    @Override
+    public void requestRetryScheduled(AiRetryEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        if (!logger.isLoggable(retryScheduledLevel)) {
+            return;
+        }
+        log(retryScheduledLevel, fields("ai.request.retry.scheduled")
+                .add("operation=" + event.operation())
+                .add("model=" + event.model())
+                .add("path=" + event.path())
+                .add("stream=" + event.stream())
+                .add("failedAttempt=" + event.failedAttempt())
+                .add("nextAttempt=" + event.nextAttempt())
+                .add(optional("statusCode", event.statusCode()))
+                .add("delayMs=" + millis(event.delay()))
+                .add("delaySource=" + event.delaySource())
+                .toString());
+    }
+
     private void log(Level level, String message) {
         logger.log(level, message);
     }
@@ -150,6 +171,7 @@ public final class LoggingAiEventListener implements AiEventListener {
         private Level startedLevel = Level.DEBUG;
         private Level succeededLevel = Level.INFO;
         private Level failedLevel = Level.WARNING;
+        private Level retryScheduledLevel = Level.INFO;
         private boolean logStartedEvents = true;
 
         private Builder() {
@@ -196,6 +218,18 @@ public final class LoggingAiEventListener implements AiEventListener {
          */
         public Builder failedLevel(Level failedLevel) {
             this.failedLevel = Objects.requireNonNull(failedLevel, "failedLevel must not be null");
+            return this;
+        }
+
+        /**
+         * Sets the level used when a failed attempt schedules another attempt.
+         *
+         * @param retryScheduledLevel log level for retry scheduling events
+         * @return this builder
+         */
+        public Builder retryScheduledLevel(Level retryScheduledLevel) {
+            this.retryScheduledLevel = Objects.requireNonNull(
+                    retryScheduledLevel, "retryScheduledLevel must not be null");
             return this;
         }
 

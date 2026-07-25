@@ -5,7 +5,9 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RetryPolicyTest {
     @Test
@@ -23,11 +25,19 @@ class RetryPolicyTest {
                 .initialDelay(Duration.ofSeconds(2))
                 .maxDelay(Duration.ofSeconds(1))
                 .build());
+        IllegalArgumentException maxRetryAfter = assertThrows(IllegalArgumentException.class, () -> RetryPolicy.builder()
+                .maxRetryAfter(Duration.ofMillis(-1))
+                .build());
+        IllegalArgumentException jitterFactor = assertThrows(IllegalArgumentException.class, () -> RetryPolicy.builder()
+                .jitterFactor(1.1)
+                .build());
 
         assertEquals("maxAttempts must be positive", maxAttempts.getMessage());
         assertEquals("initialDelay must not be negative", initialDelay.getMessage());
         assertEquals("maxDelay must not be negative", maxDelay.getMessage());
         assertEquals("initialDelay must not be greater than maxDelay", delayOrder.getMessage());
+        assertEquals("maxRetryAfter must not be negative", maxRetryAfter.getMessage());
+        assertEquals("jitterFactor must be between 0.0 and 1.0", jitterFactor.getMessage());
     }
 
     @Test
@@ -42,5 +52,24 @@ class RetryPolicyTest {
         assertEquals(Duration.ofMillis(100), policy.delayForAttempt(2));
         assertEquals(Duration.ofMillis(200), policy.delayForAttempt(3));
         assertEquals(Duration.ofMillis(250), policy.delayForAttempt(4));
+    }
+
+    @Test
+    void exposesCompatibleSmartRetryDefaultsAndOverrides() {
+        RetryPolicy defaults = RetryPolicy.defaultPolicy();
+
+        assertTrue(defaults.respectRetryAfter());
+        assertEquals(Duration.ofSeconds(60), defaults.maxRetryAfter());
+        assertEquals(0.0, defaults.jitterFactor());
+
+        RetryPolicy custom = RetryPolicy.builder()
+                .respectRetryAfter(false)
+                .maxRetryAfter(Duration.ofSeconds(12))
+                .jitterFactor(0.5)
+                .build();
+
+        assertFalse(custom.respectRetryAfter());
+        assertEquals(Duration.ofSeconds(12), custom.maxRetryAfter());
+        assertEquals(0.5, custom.jitterFactor());
     }
 }

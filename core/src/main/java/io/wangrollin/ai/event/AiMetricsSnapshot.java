@@ -24,6 +24,9 @@ import java.util.Map;
  * @param terminalByModel success and failure events grouped by model
  * @param terminalByStatusCode success and failure events that include an HTTP status code
  * @param failuresByExceptionType failure events grouped by exception type
+ * @param retryScheduledCount number of retry delays scheduled
+ * @param totalRetryDelay total planned delay across scheduled retries
+ * @param retriesByDelaySource scheduled retries grouped by delay source
  */
 public record AiMetricsSnapshot(
         long startedCount,
@@ -38,7 +41,10 @@ public record AiMetricsSnapshot(
         Map<String, Long> failedByOperation,
         Map<String, Long> terminalByModel,
         Map<Integer, Long> terminalByStatusCode,
-        Map<String, Long> failuresByExceptionType) {
+        Map<String, Long> failuresByExceptionType,
+        long retryScheduledCount,
+        Duration totalRetryDelay,
+        Map<RetryDelaySource, Long> retriesByDelaySource) {
     /**
      * Creates a snapshot and defensively copies map fields.
      *
@@ -55,14 +61,56 @@ public record AiMetricsSnapshot(
      * @param terminalByModel terminal attempts grouped by model
      * @param terminalByStatusCode terminal attempts grouped by HTTP status code
      * @param failuresByExceptionType failures grouped by exception type
+     * @param retryScheduledCount number of retries scheduled
+     * @param totalRetryDelay total planned retry delay
+     * @param retriesByDelaySource retries grouped by delay source
      */
     public AiMetricsSnapshot {
         totalDuration = totalDuration == null ? Duration.ZERO : totalDuration;
+        totalRetryDelay = totalRetryDelay == null ? Duration.ZERO : totalRetryDelay;
         startedByOperation = Map.copyOf(startedByOperation);
         succeededByOperation = Map.copyOf(succeededByOperation);
         failedByOperation = Map.copyOf(failedByOperation);
         terminalByModel = Map.copyOf(terminalByModel);
         terminalByStatusCode = Map.copyOf(terminalByStatusCode);
         failuresByExceptionType = Map.copyOf(failuresByExceptionType);
+        retriesByDelaySource = Map.copyOf(retriesByDelaySource);
+    }
+
+    /**
+     * Preserves the pre-retry-observability constructor for callers that build
+     * snapshots directly. New retry metrics default to empty values.
+     */
+    public AiMetricsSnapshot(
+            long startedCount,
+            long succeededCount,
+            long failedCount,
+            Duration totalDuration,
+            long promptTokens,
+            long completionTokens,
+            long totalTokens,
+            Map<String, Long> startedByOperation,
+            Map<String, Long> succeededByOperation,
+            Map<String, Long> failedByOperation,
+            Map<String, Long> terminalByModel,
+            Map<Integer, Long> terminalByStatusCode,
+            Map<String, Long> failuresByExceptionType) {
+        this(
+                startedCount,
+                succeededCount,
+                failedCount,
+                totalDuration,
+                promptTokens,
+                completionTokens,
+                totalTokens,
+                startedByOperation,
+                succeededByOperation,
+                failedByOperation,
+                terminalByModel,
+                terminalByStatusCode,
+                failuresByExceptionType,
+                0,
+                Duration.ZERO,
+                Map.of());
     }
 }
