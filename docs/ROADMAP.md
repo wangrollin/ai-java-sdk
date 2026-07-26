@@ -70,7 +70,8 @@ Intent:
 - Expand the SDK from reliable text generation into the backend primitives needed for basic
   retrieval-augmented generation workflows.
 - Keep vector storage and document-ingestion policy application-owned instead of prematurely
-  freezing a broad RAG framework API.
+  freezing a broad RAG framework API; demonstrate one durable pgvector integration without adding
+  a reusable SDK storage abstraction.
 
 Focus areas:
 
@@ -80,6 +81,8 @@ Focus areas:
   for embedding calls.
 - A compiled Spring Boot example that embeds a synthetic corpus, performs in-memory cosine retrieval,
   and builds a grounded chat request without introducing a vector-store abstraction.
+- A separate compiled Spring Boot example that persists the same workflow in PostgreSQL/pgvector,
+  with optional real-database integration verification.
 - Production retry controls that honor bounded `Retry-After` hints, support opt-in jitter, and emit
   safe retry scheduling telemetry.
 - Prepare and verify the `0.3.0-SNAPSHOT` development line before a later GitHub Release.

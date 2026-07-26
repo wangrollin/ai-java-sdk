@@ -75,6 +75,14 @@ batch, performs in-memory cosine retrieval, and sends selected context through `
 demonstrates separate client-level embedding and generation defaults while leaving durable vector
 storage, ingestion, and chunking to the application.
 
+The `examples/knowledge-base-pgvector` module shows the durable variant with PostgreSQL and the
+pgvector extension. It keeps the storage seam application-owned, creates a fixed-dimension vector
+table and cosine HNSW index, upserts the synthetic corpus at startup, and exposes the same
+`GET /knowledge/answer?question=...` endpoint. Configure `RAG_DB_URL`, `RAG_DB_USERNAME`, and
+`RAG_DB_PASSWORD` at runtime. The default Maven build uses deterministic fake-store tests; run
+`mvn -Ppgvector-it -pl examples/knowledge-base-pgvector -am verify` for the real Testcontainers
+integration checks.
+
 ## Backend Adoption Quick Path
 
 For a Spring Boot backend team, the shortest path is:
@@ -794,6 +802,8 @@ Small, compilable examples live in `core/src/examples/java/io/wangrollin/ai/exam
 - `MetricsListenerExample` collects safe request metrics from lifecycle events.
 - `PayloadDiagnosticsExample` enables opt-in redacted payload diagnostics.
 - `FakeAiClientExample` demonstrates in-memory test usage without API keys or sockets.
+- `examples/knowledge-base-pgvector` demonstrates durable pgvector-backed retrieval while keeping
+  vector-store policy outside the reusable SDK modules.
 
 The adoption-focused Spring Boot example in `examples/support-ticket-triage` exposes
 `POST /support-tickets/triage`, returns structured JSON such as category, priority, summary, and

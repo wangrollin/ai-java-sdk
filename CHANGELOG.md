@@ -7,6 +7,9 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- A compiled Spring Boot PostgreSQL/pgvector RAG example with durable document upserts, cosine HNSW
+  retrieval, safe HTTP error mapping, deterministic fake-store tests, and optional Testcontainers
+  integration coverage.
 - A typed, synchronous Embeddings API with batch input, request-level model overrides, optional
   dimensions, ordered vector results, and token usage metadata for OpenAI-compatible providers.
 - Embedding support in `FakeAiClient`, Spring Boot auto-configuration, lifecycle telemetry, redacted

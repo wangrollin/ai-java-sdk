@@ -22,7 +22,8 @@ Status: in progress
 Goal:
 
 - Add a typed, batch-oriented Embeddings API for OpenAI-compatible providers.
-- Prove a complete Java backend RAG workflow without introducing a vector-store framework.
+- Prove Java backend RAG workflows with both in-memory and application-owned pgvector persistence,
+  without introducing a reusable vector-store framework.
 - Preserve safe observability, deterministic testing, provider boundaries, and the Java 17 baseline.
 
 Completion criteria:
@@ -34,6 +35,8 @@ Completion criteria:
 - Spring Boot, `FakeAiClient`, compatibility probes, and lifecycle telemetry support Embeddings.
 - A compiled Spring Boot example demonstrates synthetic corpus indexing, cosine retrieval, grounded
   generation, and deterministic fake-client tests.
+- A separate pgvector example demonstrates durable upserts, cosine HNSW retrieval, and optional
+  Testcontainers verification without expanding the SDK public API.
 - The full reactor remains green on the `0.3.0-SNAPSHOT` line before release preparation.
 
 ## M2 Audit Result
@@ -46,6 +49,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-07-26: Added an application-owned PostgreSQL/pgvector RAG example with durable document
+  upserts, cosine HNSW retrieval, deterministic fake-store tests, and an optional Testcontainers
+  integration profile. The SDK core remains storage-neutral.
 - 2026-07-25: Extended the v0.3.0 production control plane with bounded `Retry-After` parsing,
   configurable local-backoff jitter, Spring Boot properties, and retry scheduling events for logs,
   in-memory metrics, Micrometer, and OpenTelemetry. Deterministic tests cover delta-seconds,
@@ -126,8 +132,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   or manage downloaded jars and their transitive dependencies explicitly.
 - The Embeddings API currently targets OpenAI-compatible wire behavior; provider presets still need
   model-specific live evidence before compatibility claims are promoted.
-- The RAG example uses an in-memory index and startup embedding call; production applications still
-  own durable storage, document ingestion, chunking, index refresh, and availability strategy.
+- The RAG examples use synthetic corpora and startup embedding calls; production applications still
+  own document ingestion, chunking, deletion synchronization, tenancy, index refresh, and
+  availability strategy. The pgvector module is an example, not a general storage contract.
 - If the project stays at the low-level client layer, users may choose official SDKs or handwritten
   HTTP clients instead.
 - The first Spring Boot workflow example now shows an HTTP controller boundary, but it still does not
@@ -138,8 +145,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Complete deterministic M4 verification, including smart retry coverage, and prepare the
    `v0.3.0` GitHub Release.
 2. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
-3. Evaluate durable vector-store integration only after real application feedback identifies a
-   stable abstraction boundary.
+3. Collect application feedback before promoting the example-owned pgvector seam into any reusable
+   vector-store abstraction.
 
 ## Long-Term Goal Review
 
