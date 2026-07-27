@@ -306,3 +306,31 @@ Implications:
   an omitted value falls back to `ai.sdk.model`.
 - Provider, base URL, API key, timeout, retry, and telemetry remain shared by one client. Separate
   provider accounts or endpoints still require separate client instances.
+
+## 2026-07-27 - Keep Actuator Visibility Local, Minimal, and Explicit
+
+Decision: Provide a dedicated, read-only `aisdk` Actuator endpoint for the client auto-configured by
+the Spring Boot starter. Report only SDK version, provider protocol, preset, local adapter
+capabilities, and retry enablement; do not perform remote health probes or expose models, endpoint
+URLs, timeouts, credentials, prompts, outputs, or provider payloads.
+
+Context:
+
+- Backend teams need a quick way to confirm which SDK protocol and operational controls are active
+  without enabling payload diagnostics or inspecting application internals.
+- A provider request used as a health check can incur cost, consume rate limits, expose data, and
+  create false outages when model services are intentionally isolated from management traffic.
+- Provider presets are configuration shortcuts rather than live compatibility evidence, so an
+  operational endpoint must not imply that every advertised adapter capability was verified against
+  the configured provider and model.
+
+Implications:
+
+- Applications must add Spring Boot Actuator and explicitly expose `aisdk`; the starter keeps the
+  Actuator dependency optional.
+- The endpoint describes SDK adapter capability rather than remote provider availability, and its
+  documentation points users to the compatibility evidence matrix.
+- Applications that need live readiness checks own probe inputs, frequency, timeout, cost, and
+  failure policy instead of inheriting a hidden SDK network call.
+- Custom application-provided clients continue to disable the starter-managed endpoint because the
+  starter cannot safely infer their effective configuration.

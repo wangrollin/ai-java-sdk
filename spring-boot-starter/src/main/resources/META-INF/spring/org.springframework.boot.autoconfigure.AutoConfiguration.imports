@@ -1,1 +1,2 @@
 io.wangrollin.ai.spring.autoconfigure.AiSdkAutoConfiguration
+io.wangrollin.ai.spring.autoconfigure.actuate.AiSdkActuatorAutoConfiguration

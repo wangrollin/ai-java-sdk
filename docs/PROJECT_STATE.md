@@ -37,6 +37,8 @@ Completion criteria:
   generation, and deterministic fake-client tests.
 - A separate pgvector example demonstrates durable upserts, cosine HNSW retrieval, and optional
   Testcontainers verification without expanding the SDK public API.
+- The Spring Boot starter provides an optional, read-only Actuator endpoint for safe local SDK
+  configuration visibility without probing provider availability.
 - The full reactor remains green on the `0.3.0-SNAPSHOT` line before release preparation.
 
 ## M2 Audit Result
@@ -49,6 +51,10 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-07-27: Added an optional `/actuator/aisdk` endpoint for the starter-managed client. It
+  reports only SDK version, provider protocol, preset, local adapter capabilities, and retry state;
+  it omits credentials and operationally sensitive configuration and never calls the provider.
+  The default and Spring Boot 3.5 full-reactor verification paths both pass.
 - 2026-07-26: Added an application-owned PostgreSQL/pgvector RAG example with durable document
   upserts, cosine HNSW retrieval, deterministic fake-store tests, and an optional Testcontainers
   integration profile. The SDK core remains storage-neutral.
@@ -142,8 +148,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Next Candidates
 
-1. Complete deterministic M4 verification, including smart retry coverage, and prepare the
-   `v0.3.0` GitHub Release.
+1. Prepare the stable `v0.3.0` coordinates, release documentation, and GitHub Release assets now
+   that deterministic M4 verification is complete.
 2. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 3. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.

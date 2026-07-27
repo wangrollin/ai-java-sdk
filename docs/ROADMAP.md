@@ -85,6 +85,8 @@ Focus areas:
   with optional real-database integration verification.
 - Production retry controls that honor bounded `Retry-After` hints, support opt-in jitter, and emit
   safe retry scheduling telemetry.
+- Optional Spring Boot Actuator visibility for a metadata-safe local SDK configuration summary,
+  without treating provider reachability as a free or side-effect-free health check.
 - Prepare and verify the `0.3.0-SNAPSHOT` development line before a later GitHub Release.
 
 Completion criteria:
@@ -93,6 +95,8 @@ Completion criteria:
   reactor verification.
 - Documentation distinguishes OpenAI-compatible SDK evidence, preset-only providers, and Anthropic's
   intentionally unsupported Embeddings capability.
+- Applications using the starter can explicitly expose a safe Actuator summary without leaking
+  credentials, endpoint URLs, model names, prompts, outputs, or payloads.
 - Release preparation can remove `-SNAPSHOT` and publish `v0.3.0` without additional feature work.
 
 ## Later Candidate Milestones

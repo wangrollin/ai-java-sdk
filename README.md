@@ -744,6 +744,34 @@ make provider protocol selection explicit across environments. `ai.sdk.provider-
 `openai`; use `ai.sdk.provider=anthropic` and `ai.sdk.provider-preset=anthropic` for Claude. Always
 set `ai.sdk.base-url`; presets expose reference endpoints but do not bind the runtime client to one.
 
+### Actuator Visibility
+
+Applications that also use Spring Boot Actuator can expose a metadata-safe SDK summary. Add the
+Actuator starter and explicitly include the `aisdk` endpoint in the application's management
+exposure policy:
+
+```xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-actuator</artifactId>
+</dependency>
+```
+
+```properties
+management.endpoints.web.exposure.include=health,aisdk
+```
+
+`GET /actuator/aisdk` reports the SDK version, configured provider protocol and preset, the local
+adapter's capability set, and whether retries are enabled. It deliberately omits API keys, base
+URLs, model names, timeouts, prompts, responses, and payloads. The capability set describes SDK
+support rather than live verification for a particular provider or model; consult
+[`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) before relying on a preset in production.
+
+The endpoint does not send a provider request and is not a health indicator. Applications that
+need remote availability checks should own their probe frequency, cost, timeout, and failure policy.
+It is registered only for the default client created by the starter and backs off with the rest of
+the auto-configuration when an application supplies its own client.
+
 ## Testing Support
 
 Application code can depend on the `AiChatClient` or `AiResponseClient` interfaces and use `FakeAiClient` in unit tests. The fake is fully in-memory: it does not require an API key, never opens a network connection, and records requests so tests can assert the prompt and generation options sent by the application.

@@ -19,6 +19,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 - Smart retry scheduling with standard `Retry-After` support, an independent provider-delay cap,
   configurable local-backoff jitter, and safe retry lifecycle events across logging, metrics, and
   tracing integrations.
+- An optional read-only Spring Boot Actuator endpoint that exposes SDK version, provider protocol,
+  preset, local adapter capabilities, and retry state without credentials or provider payloads.
 
 ### Changed
 
