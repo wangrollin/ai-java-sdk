@@ -61,7 +61,7 @@ Focus areas:
 - Promote release metadata, changelog, and upgrade documentation, and remove `-SNAPSHOT` coordinates.
 - Run the full reactor verification before tagging `v0.2.0`.
 
-## M4 - v0.3.0 Embeddings and RAG Foundation
+## M4 - v0.3.0 Embeddings, RAG, and Async Adoption
 
 Status: in progress
 
@@ -72,6 +72,8 @@ Intent:
 - Keep vector storage and document-ingestion policy application-owned instead of prematurely
   freezing a broad RAG framework API; demonstrate one durable pgvector integration without adding
   a reusable SDK storage abstraction.
+- Extend backend adoption evidence with a bounded asynchronous support workflow while keeping
+  message brokers and job persistence application-owned.
 
 Focus areas:
 
@@ -87,6 +89,8 @@ Focus areas:
   safe retry scheduling telemetry.
 - Optional Spring Boot Actuator visibility for a metadata-safe local SDK configuration summary,
   without treating provider reachability as a free or side-effect-free health check.
+- A compiled asynchronous support-ticket workflow with `202 Accepted` submission, polling, safe
+  failure codes, and a replaceable application queue seam.
 - Prepare and verify the `0.3.0-SNAPSHOT` development line before a later GitHub Release.
 
 Completion criteria:
@@ -97,6 +101,8 @@ Completion criteria:
   intentionally unsupported Embeddings capability.
 - Applications using the starter can explicitly expose a safe Actuator summary without leaking
   credentials, endpoint URLs, model names, prompts, outputs, or payloads.
+- The asynchronous example is bounded and deterministic without presenting its in-memory queue as
+  durable production infrastructure or reusable SDK API.
 - Release preparation can remove `-SNAPSHOT` and publish `v0.3.0` without additional feature work.
 
 ## Later Candidate Milestones

@@ -7,6 +7,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- An asynchronous support-ticket triage workflow with bounded application-owned queue and job-state
+  seams, `202 Accepted` submission, polling, safe failure codes, and deterministic fake-client tests.
 - A compiled Spring Boot PostgreSQL/pgvector RAG example with durable document upserts, cosine HNSW
   retrieval, safe HTTP error mapping, deterministic fake-store tests, and optional Testcontainers
   integration coverage.

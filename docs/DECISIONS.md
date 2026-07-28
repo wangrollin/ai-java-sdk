@@ -334,3 +334,26 @@ Implications:
   failure policy instead of inheriting a hidden SDK network call.
 - Custom application-provided clients continue to disable the starter-managed endpoint because the
   starter cannot safely infer their effective configuration.
+
+## 2026-07-28 - Keep Asynchronous Workflow Infrastructure Application-Owned
+
+Decision: Extend the support-ticket example with an asynchronous job API and a bounded in-memory
+queue adapter, but do not add messaging, job persistence, or background-work abstractions to the SDK.
+
+Context:
+
+- Backend teams often invoke AI from queue consumers or jobs instead of holding an HTTP request open.
+- Choosing Kafka, RabbitMQ, delivery guarantees, retention, and idempotency policy is an application
+  architecture decision rather than a provider-client concern.
+- A bounded process-local adapter keeps the example compiled and deterministic while making the
+  replacement boundary explicit.
+
+Implications:
+
+- The synchronous triage endpoint remains compatible; asynchronous submission returns `202` and a
+  polling resource with queued, processing, succeeded, or failed state.
+- Job failures retain only stable application error codes, never exception messages, prompts, model
+  output, or provider payloads.
+- Production applications replace both the queue and job store and own persistence, redelivery,
+  idempotency, retention, and dead-letter behavior.
+- M4 includes this adoption evidence before stable `v0.3.0` release preparation resumes.

@@ -15,7 +15,7 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M4 - v0.3.0 Embeddings and RAG Foundation
+Name: M4 - v0.3.0 Embeddings, RAG, and Async Adoption
 
 Status: in progress
 
@@ -24,6 +24,8 @@ Goal:
 - Add a typed, batch-oriented Embeddings API for OpenAI-compatible providers.
 - Prove Java backend RAG workflows with both in-memory and application-owned pgvector persistence,
   without introducing a reusable vector-store framework.
+- Prove asynchronous Spring backend adoption with an application-owned queue boundary, bounded
+  local state, safe polling responses, and deterministic tests.
 - Preserve safe observability, deterministic testing, provider boundaries, and the Java 17 baseline.
 
 Completion criteria:
@@ -39,6 +41,8 @@ Completion criteria:
   Testcontainers verification without expanding the SDK public API.
 - The Spring Boot starter provides an optional, read-only Actuator endpoint for safe local SDK
   configuration visibility without probing provider availability.
+- The support-ticket example demonstrates synchronous and asynchronous HTTP boundaries without
+  adding broker or job-storage abstractions to the SDK.
 - The full reactor remains green on the `0.3.0-SNAPSHOT` line before release preparation.
 
 ## M2 Audit Result
@@ -51,6 +55,10 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-07-28: Extended the support-ticket triage example with a bounded application-owned queue,
+  asynchronous `202 Accepted` submission, job polling, safe terminal error codes, and deterministic
+  consumer and controller tests. The runnable adapter is intentionally process-local; production
+  broker, persistence, idempotency, redelivery, and dead-letter policy remain application-owned.
 - 2026-07-27: Added an optional `/actuator/aisdk` endpoint for the starter-managed client. It
   reports only SDK version, provider protocol, preset, local adapter capabilities, and retry state;
   it omits credentials and operationally sensitive configuration and never calls the provider.
@@ -143,8 +151,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   availability strategy. The pgvector module is an example, not a general storage contract.
 - If the project stays at the low-level client layer, users may choose official SDKs or handwritten
   HTTP clients instead.
-- The first Spring Boot workflow example now shows an HTTP controller boundary, but it still does not
-  show asynchronous queue consumption, which some backend teams may expect for support workflows.
+- The asynchronous triage adapter is bounded but process-local: jobs disappear on restart, and real
+  deployments still own durable messaging, state persistence, idempotency, redelivery, and dead-letter
+  policy.
 
 ## Next Candidates
 

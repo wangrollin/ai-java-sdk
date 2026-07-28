@@ -66,9 +66,10 @@ The SDK now includes the first production-oriented layers around that foundation
 ## Spring Boot Workflow Example
 
 For a backend-oriented adoption path, see `examples/support-ticket-triage`. It is a small Spring
-Boot REST workflow that accepts support tickets over HTTP, uses the starter configuration, requests
-structured JSON output for support-ticket routing, wires metadata-only lifecycle logging, and tests
-the service and controller with `FakeAiClient` instead of API keys or sockets.
+Boot workflow that accepts support tickets over synchronous or asynchronous HTTP boundaries, uses
+the starter configuration, requests structured JSON output for routing, wires metadata-only
+lifecycle logging, and tests the service, job consumer, and controllers with `FakeAiClient` instead
+of API keys or sockets.
 
 For retrieval-augmented generation, `examples/knowledge-base-rag` embeds a synthetic corpus in one
 batch, performs in-memory cosine retrieval, and sends selected context through `AiChatClient`. It
@@ -96,18 +97,19 @@ For a Spring Boot backend team, the shortest path is:
 4. Test the service and HTTP boundary with `FakeAiClient`, asserting prompt assembly, structured
    output requests, SDK failures, and controller error mapping without API keys or sockets.
 
-The `examples/support-ticket-triage` module follows this path end to end: a Spring Boot controller
-exposes `POST /support-tickets/triage`, the service asks for structured category/priority/queue
-output, safe telemetry stays outside the model payload, and tests cover both service behavior and
-the REST boundary using the in-memory fake.
+The `examples/support-ticket-triage` module follows this path end to end. It keeps the original
+`POST /support-tickets/triage` synchronous endpoint and also exposes
+`POST /support-tickets/triage-jobs` plus `GET /support-tickets/triage-jobs/{jobId}` for asynchronous
+submission and polling. Safe telemetry and job state stay outside the model payload, and tests use
+the in-memory fake without sockets or credentials.
 
 ## Roadmap
 
 Future work should prove that the SDK helps real Java backend teams adopt AI safely, not just expose
 more provider fields:
 
-- **Backend workflow demo**: add a complete Spring Boot service example that combines structured
-  output, safe observability, provider configuration, and in-memory tests.
+- **Backend workflow evidence**: keep synchronous, queued, and retrieval workflows realistic while
+  leaving durable brokers, persistence, and application policy outside the reusable SDK API.
 - **Testing experience**: expand the fake client and examples so application tests can cover prompt
   assembly, fallback behavior, tool calls, structured output, failures, and streaming errors.
 - **Compatibility evidence**: document which OpenAI-compatible providers have been verified for chat,
@@ -833,10 +835,19 @@ Small, compilable examples live in `core/src/examples/java/io/wangrollin/ai/exam
 - `examples/knowledge-base-pgvector` demonstrates durable pgvector-backed retrieval while keeping
   vector-store policy outside the reusable SDK modules.
 
-The adoption-focused Spring Boot example in `examples/support-ticket-triage` exposes
-`POST /support-tickets/triage`, returns structured JSON such as category, priority, summary, and
-queue, and demonstrates configuration-only provider switching, safe lifecycle logging, and
-fake-client tests for both the service contract and HTTP boundary.
+The adoption-focused Spring Boot example in `examples/support-ticket-triage` exposes a synchronous
+`POST /support-tickets/triage` endpoint and an asynchronous job API:
+
+```text
+POST /support-tickets/triage-jobs
+GET  /support-tickets/triage-jobs/{jobId}
+```
+
+Submission returns `202 Accepted` and a polling location. The runnable example uses a bounded,
+process-local queue configured with `triage.jobs.capacity` and `triage.jobs.poll-delay-ms`; terminal
+records are evicted oldest-first when capacity is needed. This adapter is deliberately non-durable.
+Production applications should replace the queue and job state with their broker, persistence,
+idempotency, redelivery, and dead-letter policies while reusing the same triage service boundary.
 
 The networked examples read `OPENAI_API_KEY` and `OPENAI_BASE_URL` from the environment at runtime.
 Do not hard-code API keys, prompts containing private data, provider response bodies, or other
