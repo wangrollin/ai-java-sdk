@@ -73,8 +73,9 @@ of API keys or sockets.
 
 For retrieval-augmented generation, `examples/knowledge-base-rag` embeds a synthetic corpus in one
 batch, performs in-memory cosine retrieval, and sends selected context through `AiChatClient`. It
-demonstrates separate client-level embedding and generation defaults while leaving durable vector
-storage, ingestion, and chunking to the application.
+uses the starter's named-client registry to keep generation and Embeddings on independently
+configured provider boundaries while leaving durable vector storage, ingestion, and chunking to
+the application.
 
 The `examples/knowledge-base-pgvector` module shows the durable variant with PostgreSQL and the
 pgvector extension. It keeps the storage seam application-owned, creates a fixed-dimension vector
@@ -719,7 +720,7 @@ ai.sdk.retry.jitter-factor=0.0
 ai.sdk.retry.status-codes=429,500,502,503,504
 ```
 
-The starter creates one `AiClient` bean when the application has not already defined an
+The starter creates one default `AiClient` bean when the application has not already defined an
 `AiClient`, `AiChatClient`, `AiResponseClient`, or `AiEmbeddingClient`. Since `AiClient` implements
 all three narrow interfaces,
 application services can depend on the narrow contract they need:
@@ -746,6 +747,49 @@ make provider protocol selection explicit across environments. `ai.sdk.provider-
 `openai`; use `ai.sdk.provider=anthropic` and `ai.sdk.provider-preset=anthropic` for Claude. Always
 set `ai.sdk.base-url`; presets expose reference endpoints but do not bind the runtime client to one.
 
+### Named Clients
+
+Applications that use separate provider accounts or endpoints can configure additional clients
+under `ai.sdk.clients.<name>`. Each named client is fully independent and must provide its own
+credentials, base URL, and model. Timeout and retry settings use their normal SDK defaults when
+omitted, but never inherit overrides from the default client.
+
+```properties
+ai.sdk.clients.embeddings.api-key=${EMBEDDING_API_KEY}
+ai.sdk.clients.embeddings.base-url=${EMBEDDING_BASE_URL}
+ai.sdk.clients.embeddings.model=text-embedding-3-small
+ai.sdk.clients.embeddings.embedding-model=text-embedding-3-small
+ai.sdk.clients.embeddings.provider=openai-compatible
+ai.sdk.clients.embeddings.provider-preset=openai
+ai.sdk.clients.embeddings.timeout=30s
+ai.sdk.clients.embeddings.retry.enabled=true
+ai.sdk.clients.embeddings.retry.max-attempts=3
+```
+
+The starter exposes an immutable `AiClientRegistry`. The existing client is registered as
+`default`; additional names use lowercase kebab-case and are selected explicitly at an
+application-owned wiring boundary:
+
+```java
+import io.wangrollin.ai.client.AiEmbeddingClient;
+import io.wangrollin.ai.spring.autoconfigure.AiClientRegistry;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration(proxyBeanMethods = false)
+class RetrievalClientConfiguration {
+    @Bean
+    AiEmbeddingClient retrievalEmbeddingClient(AiClientRegistry clients) {
+        return clients.get("embeddings");
+    }
+}
+```
+
+Named clients share the application's optional `HttpClient`, lifecycle listener, payload diagnostics,
+and redaction-policy beans. Lifecycle events remain aggregated in this release and do not add the
+registry name as a metrics or tracing dimension. The in-memory RAG example uses this pattern to keep
+generation on the default client while routing Embeddings through an independently configured client.
+
 ### Actuator Visibility
 
 Applications that also use Spring Boot Actuator can expose a metadata-safe SDK summary. Add the
@@ -764,9 +808,9 @@ management.endpoints.web.exposure.include=health,aisdk
 ```
 
 `GET /actuator/aisdk` reports the SDK version, configured provider protocol and preset, the local
-adapter's capability set, and whether retries are enabled. It deliberately omits API keys, base
-URLs, model names, timeouts, prompts, responses, and payloads. The capability set describes SDK
-support rather than live verification for a particular provider or model; consult
+adapter's capability set, whether retries are enabled, and the same safe metadata for named clients.
+It deliberately omits API keys, base URLs, model names, timeouts, prompts, responses, and payloads.
+The capability set describes SDK support rather than live verification for a particular provider or model; consult
 [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) before relying on a preset in production.
 
 The endpoint does not send a provider request and is not a health indicator. Applications that

@@ -357,3 +357,31 @@ Implications:
 - Production applications replace both the queue and job store and own persistence, redelivery,
   idempotency, retention, and dead-letter behavior.
 - M4 includes this adoption evidence before stable `v0.3.0` release preparation resumes.
+
+## 2026-07-29 - Add Explicit, Independent Spring Boot Named Clients
+
+Decision: Extend the Spring Boot starter with an immutable `AiClientRegistry` containing the
+existing default client and fully independent named clients. Do not dynamically register arbitrary
+qualified beans, inherit default provider settings, or add automatic routing and fallback policy.
+
+Context:
+
+- Generation and Embeddings traffic can require different provider accounts, endpoints, credentials,
+  timeouts, or retry policies even when application services use the same SDK.
+- The existing starter intentionally creates one default client implementing all three narrow
+  interfaces, and applications depend on that injection behavior remaining source-compatible.
+- Dynamic bean registration and partial configuration inheritance introduce ambiguous override,
+  collision, and accidental-routing behavior that is unnecessary for the first multi-client use case.
+
+Implications:
+
+- Root-level `ai.sdk.*` continues to configure the default client, registered under the stable name
+  `default`; additional clients use fully specified `ai.sdk.clients.<name>.*` entries.
+- Applications select a named client at their own configuration boundary and can expose the narrow
+  interface needed by business services.
+- All starter-managed clients share optional HTTP, telemetry, diagnostics, and redaction beans.
+  Lifecycle events remain aggregated and do not add a client-name metrics or tracing dimension.
+- Actuator exposes only provider protocol, preset, local capabilities, and retry enablement for named
+  clients; credentials, endpoints, models, timeouts, prompts, outputs, and payloads remain hidden.
+- This feature is included in `0.3.0-SNAPSHOT` before stable release preparation rather than skipping
+  the planned `v0.3.0` release line.

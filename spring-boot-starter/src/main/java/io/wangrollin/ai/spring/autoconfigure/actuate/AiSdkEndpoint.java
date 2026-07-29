@@ -6,6 +6,7 @@ import org.springframework.boot.actuate.endpoint.Access;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -47,6 +48,25 @@ final class AiSdkEndpoint {
         status.put("preset", externalName(properties.getProviderPreset()));
         status.put("sdkCapabilities", capabilities(provider));
         status.put("retryEnabled", properties.getRetry().isEnabled());
+        status.put("namedClients", namedClients());
+        return Map.copyOf(status);
+    }
+
+    private Map<String, Map<String, Object>> namedClients() {
+        Map<String, Map<String, Object>> clients = new LinkedHashMap<>();
+        properties.getClients().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> clients.put(entry.getKey(), clientStatus(entry.getValue())));
+        return Collections.unmodifiableMap(clients);
+    }
+
+    private static Map<String, Object> clientStatus(AiSdkProperties.Client client) {
+        AiProvider provider = client.getProvider();
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("provider", externalName(provider));
+        status.put("preset", externalName(client.getProviderPreset()));
+        status.put("sdkCapabilities", capabilities(provider));
+        status.put("retryEnabled", client.getRetry().isEnabled());
         return Map.copyOf(status);
     }
 

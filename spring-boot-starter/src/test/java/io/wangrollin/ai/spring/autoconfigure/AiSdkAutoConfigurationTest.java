@@ -28,6 +28,8 @@ import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -35,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AiSdkAutoConfigurationTest {
@@ -42,11 +45,15 @@ class AiSdkAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(AiSdkAutoConfiguration.class));
 
     private HttpServer server;
+    private HttpServer secondaryServer;
 
     @AfterEach
     void stopServer() {
         if (server != null) {
             server.stop(0);
+        }
+        if (secondaryServer != null) {
+            secondaryServer.stop(0);
         }
     }
 
@@ -72,6 +79,9 @@ class AiSdkAutoConfigurationTest {
                     assertSame(client, context.getBean(AiChatClient.class));
                     assertSame(client, context.getBean(AiResponseClient.class));
                     assertSame(client, context.getBean(AiEmbeddingClient.class));
+                    AiClientRegistry registry = context.getBean(AiClientRegistry.class);
+                    assertEquals(List.of("default"), List.copyOf(registry.names()));
+                    assertSame(client, registry.get("default"));
 
                     String text = context.getBean(AiChatClient.class)
                             .chat(ChatRequest.builder()
@@ -82,6 +92,153 @@ class AiSdkAutoConfigurationTest {
                     assertEquals(1, context.getBean(AiEmbeddingClient.class)
                             .embed(EmbeddingRequest.builder().input("document").build())
                             .embeddings().size());
+                });
+    }
+
+    @Test
+    void createsIndependentNamedClientsInStableOrder() throws Exception {
+        AtomicReference<String> defaultBody = new AtomicReference<>();
+        AtomicReference<String> namedBody = new AtomicReference<>();
+        AtomicReference<String> namedAuthorization = new AtomicReference<>();
+        startServer(exchange -> {
+            defaultBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, """
+                    {"choices":[{"message":{"content":"default"}}]}
+                    """);
+        });
+        startSecondaryServer(exchange -> {
+            namedBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            namedAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            respond(exchange, 200, """
+                    {"data":[{"index":0,"embedding":[0.1,0.2]}]}
+                    """);
+        });
+
+        contextRunner
+                .withUserConfiguration(ObservedClientConfiguration.class)
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues(
+                        "ai.sdk.clients.zeta.api-key=zeta-key",
+                        "ai.sdk.clients.zeta.base-url=" + secondaryBaseUrl(),
+                        "ai.sdk.clients.zeta.model=zeta-model",
+                        "ai.sdk.clients.alpha.api-key=named-key",
+                        "ai.sdk.clients.alpha.base-url=" + secondaryBaseUrl(),
+                        "ai.sdk.clients.alpha.model=named-generation-model",
+                        "ai.sdk.clients.alpha.embedding-model=named-embedding-model")
+                .run(context -> {
+                    AiClientRegistry registry = context.getBean(AiClientRegistry.class);
+                    assertEquals(List.of("default", "alpha", "zeta"), List.copyOf(registry.names()));
+
+                    registry.get("default").chat(ChatRequest.builder()
+                            .message(ChatMessage.user("default request"))
+                            .build());
+                    registry.get("alpha").embed(EmbeddingRequest.builder()
+                            .input("named request")
+                            .build());
+
+                    assertTrue(defaultBody.get().contains("\"model\":\"test-model\""));
+                    assertTrue(namedBody.get().contains("\"model\":\"named-embedding-model\""));
+                    assertEquals("Bearer named-key", namedAuthorization.get());
+                    assertEquals(2, context.getBean(ObservedClientConfiguration.class).eventStarts.get());
+                });
+    }
+
+    @Test
+    void failsFastForIncompleteNamedClientConfiguration() throws Exception {
+        startServer(exchange -> respond(exchange, 200, "{}"));
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues(
+                        "ai.sdk.clients.embeddings.api-key=named-key",
+                        "ai.sdk.clients.embeddings.base-url=http://localhost")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "ai.sdk.clients.embeddings.model must be configured")));
+    }
+
+    @Test
+    void rejectsReservedNamedClientAndUnknownLookup() throws Exception {
+        startServer(exchange -> respond(exchange, 200, "{}"));
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .run(context -> {
+                    AiClientRegistry registry = context.getBean(AiClientRegistry.class);
+                    IllegalArgumentException failure = assertThrows(
+                            IllegalArgumentException.class,
+                            () -> registry.get("missing"));
+                    assertTrue(failure.getMessage().contains("available clients: [default]"));
+                });
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues(
+                        "ai.sdk.clients.default.api-key=named-key",
+                        "ai.sdk.clients.default.base-url=http://localhost",
+                        "ai.sdk.clients.default.model=named-model")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "ai.sdk.clients.default is reserved")));
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues(
+                        "ai.sdk.clients[Bad_Name].api-key=named-key",
+                        "ai.sdk.clients[Bad_Name].base-url=http://localhost",
+                        "ai.sdk.clients[Bad_Name].model=named-model")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "names must use lowercase kebab-case")));
+    }
+
+    @Test
+    void appliesNamedClientRetryPolicyIndependently() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        startServer(exchange -> respond(exchange, 200, "{}"));
+        startSecondaryServer(exchange -> {
+            if (attempts.incrementAndGet() == 1) {
+                respond(exchange, 503, """
+                        {"error":{"message":"temporary","type":"server_error","code":"temporary"}}
+                        """);
+                return;
+            }
+            respond(exchange, 200, """
+                    {"choices":[{"message":{"content":"retried"}}]}
+                    """);
+        });
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues(
+                        "ai.sdk.clients.retrying.api-key=named-key",
+                        "ai.sdk.clients.retrying.base-url=" + secondaryBaseUrl(),
+                        "ai.sdk.clients.retrying.model=named-model",
+                        "ai.sdk.clients.retrying.retry.enabled=true",
+                        "ai.sdk.clients.retrying.retry.max-attempts=2",
+                        "ai.sdk.clients.retrying.retry.initial-delay=0ms",
+                        "ai.sdk.clients.retrying.retry.max-delay=0ms",
+                        "ai.sdk.clients.retrying.retry.status-codes=503")
+                .run(context -> {
+                    String text = context.getBean(AiClientRegistry.class)
+                            .get("retrying")
+                            .chat(ChatRequest.builder().message(ChatMessage.user("retry")).build())
+                            .text();
+
+                    assertEquals("retried", text);
+                    assertEquals(2, attempts.get());
+                });
+    }
+
+    @Test
+    void backsOffWhenApplicationProvidesClientRegistry() throws Exception {
+        startServer(exchange -> respond(exchange, 200, "{}"));
+
+        contextRunner
+                .withUserConfiguration(UserRegistryConfiguration.class)
+                .withPropertyValues(requiredProperties())
+                .run(context -> {
+                    assertSame(
+                            UserRegistryConfiguration.REGISTRY,
+                            context.getBean(AiClientRegistry.class));
+                    assertEquals(1, context.getBeansOfType(AiClientRegistry.class).size());
                 });
     }
 
@@ -313,6 +470,13 @@ class AiSdkAutoConfigurationTest {
         return "http://localhost:" + server.getAddress().getPort() + "/";
     }
 
+    private String secondaryBaseUrl() {
+        if (secondaryServer == null) {
+            throw new IllegalStateException("secondary test server must be started before building properties");
+        }
+        return "http://localhost:" + secondaryServer.getAddress().getPort() + "/";
+    }
+
     private static boolean hasCauseMessage(Throwable failure, String message) {
         Throwable current = failure;
         while (current != null) {
@@ -334,6 +498,18 @@ class AiSdkAutoConfigurationTest {
             }
         });
         server.start();
+    }
+
+    private void startSecondaryServer(ExchangeHandler handler) throws IOException {
+        secondaryServer = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        secondaryServer.createContext("/", exchange -> {
+            try {
+                handler.handle(exchange);
+            } catch (UncheckedIOException e) {
+                throw e.getCause();
+            }
+        });
+        secondaryServer.start();
     }
 
     private static void respond(HttpExchange exchange, int statusCode, String body) throws IOException {
@@ -395,6 +571,22 @@ class AiSdkAutoConfigurationTest {
         @Bean
         HttpClient httpClient() {
             return HttpClient.newHttpClient();
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class UserRegistryConfiguration {
+        private static final AiClient CUSTOM_CLIENT = AiClient.builder()
+                .apiKey("custom-key")
+                .baseUrl("http://localhost")
+                .defaultModel("custom-model")
+                .build();
+        private static final AiClientRegistry REGISTRY = new AiClientRegistry(Map.of(
+                AiClientRegistry.DEFAULT_CLIENT_NAME, CUSTOM_CLIENT));
+
+        @Bean
+        AiClientRegistry userAiClientRegistry() {
+            return REGISTRY;
         }
     }
 }

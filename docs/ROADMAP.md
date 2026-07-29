@@ -91,6 +91,8 @@ Focus areas:
   without treating provider reachability as a free or side-effect-free health check.
 - A compiled asynchronous support-ticket workflow with `202 Accepted` submission, polling, safe
   failure codes, and a replaceable application queue seam.
+- A Spring Boot named-client registry for applications that use separate provider accounts or
+  endpoints, while preserving the existing default-client injection contract.
 - Prepare and verify the `0.3.0-SNAPSHOT` development line before a later GitHub Release.
 
 Completion criteria:
@@ -101,6 +103,8 @@ Completion criteria:
   intentionally unsupported Embeddings capability.
 - Applications using the starter can explicitly expose a safe Actuator summary without leaking
   credentials, endpoint URLs, model names, prompts, outputs, or payloads.
+- Applications can select fully independent named clients through an immutable registry without
+  dynamic bean registration, implicit configuration inheritance, or automatic routing policy.
 - The asynchronous example is bounded and deterministic without presenting its in-memory queue as
   durable production infrastructure or reusable SDK API.
 - Release preparation can remove `-SNAPSHOT` and publish `v0.3.0` without additional feature work.

@@ -12,11 +12,15 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnSingleCandidate;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 
 import java.net.http.HttpClient;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Spring Boot auto-configuration for the default OpenAI-compatible SDK client.
@@ -30,6 +34,8 @@ import java.util.Set;
 @ConditionalOnClass(AiClient.class)
 @EnableConfigurationProperties(AiSdkProperties.class)
 public class AiSdkAutoConfiguration {
+    private static final Pattern CLIENT_NAME = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
+
     @Bean
     @ConditionalOnMissingBean({
             AiClient.class, AiChatClient.class, AiResponseClient.class, AiEmbeddingClient.class
@@ -56,6 +62,79 @@ public class AiSdkAutoConfiguration {
         httpClient.ifAvailable(builder::httpClient);
 
         return builder.build();
+    }
+
+    /**
+     * Creates an immutable registry containing the existing default client and
+     * any additional clients declared under {@code ai.sdk.clients}.
+     *
+     * <p>A single custom {@link AiClient} can become the registry default while
+     * named clients remain starter-managed. Applications that need different
+     * construction rules can provide their own {@link AiClientRegistry} bean.
+     */
+    @Bean
+    @ConditionalOnMissingBean(AiClientRegistry.class)
+    @ConditionalOnSingleCandidate(AiClient.class)
+    AiClientRegistry aiClientRegistry(
+            AiClient defaultClient,
+            AiSdkProperties properties,
+            ObjectProvider<AiEventListener> eventListener,
+            ObjectProvider<AiPayloadDiagnosticsListener> payloadDiagnosticsListener,
+            ObjectProvider<AiRedactionPolicy> redactionPolicy,
+            ObjectProvider<HttpClient> httpClient) {
+        Map<String, AiClient> clients = new LinkedHashMap<>();
+        clients.put(AiClientRegistry.DEFAULT_CLIENT_NAME, defaultClient);
+        properties.getClients().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> clients.put(
+                        requireClientName(entry.getKey()),
+                        namedClient(
+                                entry.getKey(),
+                                entry.getValue(),
+                                eventListener,
+                                payloadDiagnosticsListener,
+                                redactionPolicy,
+                                httpClient)));
+        return new AiClientRegistry(clients);
+    }
+
+    private static AiClient namedClient(
+            String name,
+            AiSdkProperties.Client properties,
+            ObjectProvider<AiEventListener> eventListener,
+            ObjectProvider<AiPayloadDiagnosticsListener> payloadDiagnosticsListener,
+            ObjectProvider<AiRedactionPolicy> redactionPolicy,
+            ObjectProvider<HttpClient> httpClient) {
+        if (properties == null) {
+            throw new IllegalStateException("ai.sdk.clients." + name + " must not be null");
+        }
+        String prefix = "ai.sdk.clients." + name;
+        AiClient.Builder builder = AiClient.builder()
+                .apiKey(properties.requireApiKey(prefix))
+                .baseUrl(properties.requireBaseUrl(prefix))
+                .defaultModel(properties.requireModel(prefix))
+                .defaultEmbeddingModel(properties.embeddingModelOrDefault(prefix))
+                .providerPreset(properties.requireProviderPreset(prefix))
+                .provider(properties.requireProvider(prefix))
+                .timeout(properties.requireTimeout(prefix))
+                .retryPolicy(retryPolicy(properties.getRetry()));
+
+        eventListener.ifAvailable(builder::eventListener);
+        payloadDiagnosticsListener.ifAvailable(builder::payloadDiagnosticsListener);
+        redactionPolicy.ifAvailable(builder::redactionPolicy);
+        httpClient.ifAvailable(builder::httpClient);
+        return builder.build();
+    }
+
+    private static String requireClientName(String name) {
+        if (name == null || !CLIENT_NAME.matcher(name).matches()) {
+            throw new IllegalStateException(
+                    "ai.sdk.clients names must use lowercase kebab-case: " + name);
+        }
+        if (AiClientRegistry.DEFAULT_CLIENT_NAME.equals(name)) {
+            throw new IllegalStateException("ai.sdk.clients.default is reserved for the default client");
+        }
+        return name;
     }
 
     private static RetryPolicy retryPolicy(AiSdkProperties.Retry retry) {

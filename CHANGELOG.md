@@ -7,6 +7,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- A Spring Boot `AiClientRegistry` for fully independent named provider clients, with backward-compatible
+  default-client injection, safe Actuator summaries, and a compiled dual-client RAG example.
 - An asynchronous support-ticket triage workflow with bounded application-owned queue and job-state
   seams, `202 Accepted` submission, polling, safe failure codes, and deterministic fake-client tests.
 - A compiled Spring Boot PostgreSQL/pgvector RAG example with durable document upserts, cosine HNSW

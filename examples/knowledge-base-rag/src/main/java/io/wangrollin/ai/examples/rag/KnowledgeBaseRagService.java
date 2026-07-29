@@ -8,6 +8,7 @@ import io.wangrollin.ai.embedding.Embedding;
 import io.wangrollin.ai.embedding.EmbeddingRequest;
 import io.wangrollin.ai.embedding.EmbeddingResult;
 import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -36,7 +37,7 @@ public class KnowledgeBaseRagService {
     private List<IndexedDocument> index = List.of();
 
     public KnowledgeBaseRagService(
-            AiEmbeddingClient embeddingClient,
+            @Qualifier("ragEmbeddingClient") AiEmbeddingClient embeddingClient,
             AiChatClient chatClient,
             RagProperties properties,
             SyntheticKnowledgeBase knowledgeBase) {

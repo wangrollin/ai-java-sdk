@@ -26,6 +26,8 @@ Goal:
   without introducing a reusable vector-store framework.
 - Prove asynchronous Spring backend adoption with an application-owned queue boundary, bounded
   local state, safe polling responses, and deterministic tests.
+- Support Spring applications that need separate provider accounts or endpoints through explicit,
+  fully independent named clients without changing the existing default-client contract.
 - Preserve safe observability, deterministic testing, provider boundaries, and the Java 17 baseline.
 
 Completion criteria:
@@ -43,6 +45,8 @@ Completion criteria:
   configuration visibility without probing provider availability.
 - The support-ticket example demonstrates synchronous and asynchronous HTTP boundaries without
   adding broker or job-storage abstractions to the SDK.
+- The starter exposes an immutable named-client registry, safe Actuator summaries, and a compiled
+  dual-client RAG wiring example without automatic routing or configuration inheritance.
 - The full reactor remains green on the `0.3.0-SNAPSHOT` line before release preparation.
 
 ## M2 Audit Result
@@ -55,6 +59,12 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-07-29: Added fully independent Spring Boot named clients through an immutable
+  `AiClientRegistry`, retained the existing default client and narrow-interface injection behavior,
+  extended Actuator with metadata-safe named summaries, and updated the in-memory RAG example to
+  use separate generation and Embeddings clients. Existing telemetry hooks are shared and remain
+  aggregated without adding client names as metric or trace dimensions. The default Spring Boot 4
+  and Spring Boot 3.5 full-reactor verification paths both pass.
 - 2026-07-28: Extended the support-ticket triage example with a bounded application-owned queue,
   asynchronous `202 Accepted` submission, job polling, safe terminal error codes, and deterministic
   consumer and controller tests. The runnable adapter is intentionally process-local; production

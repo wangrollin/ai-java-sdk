@@ -41,7 +41,8 @@ class AiSdkActuatorAutoConfigurationTest {
                     "preset", "openai",
                     "sdkCapabilities", List.of(
                             "chat", "streaming", "tool-calling", "json-output", "responses-api", "embeddings"),
-                    "retryEnabled", false));
+                    "retryEnabled", false,
+                    "namedClients", Map.of()));
             assertThat(status.toString())
                     .doesNotContain("secret-test-key")
                     .doesNotContain("secret-generation-model")
@@ -49,6 +50,38 @@ class AiSdkActuatorAutoConfigurationTest {
                     .doesNotContain("internal.example.test")
                     .doesNotContain("17s");
         });
+    }
+
+    @Test
+    void exposesSafeNamedClientMetadataWithoutOperationalConfiguration() {
+        contextRunner
+                .withPropertyValues(
+                        "ai.sdk.clients.embeddings.api-key=secret-named-key",
+                        "ai.sdk.clients.embeddings.model=secret-named-generation-model",
+                        "ai.sdk.clients.embeddings.embedding-model=secret-named-embedding-model",
+                        "ai.sdk.clients.embeddings.base-url=https://named.internal.example.test/provider",
+                        "ai.sdk.clients.embeddings.provider=openai-compatible",
+                        "ai.sdk.clients.embeddings.provider-preset=deepseek",
+                        "ai.sdk.clients.embeddings.timeout=23s",
+                        "ai.sdk.clients.embeddings.retry.enabled=true")
+                .run(context -> {
+                    Map<String, Object> status = context.getBean(AiSdkEndpoint.class).status();
+
+                    assertThat(status).containsEntry("namedClients", Map.of(
+                            "embeddings", Map.of(
+                                    "provider", "openai-compatible",
+                                    "preset", "deepseek",
+                                    "sdkCapabilities", List.of(
+                                            "chat", "streaming", "tool-calling", "json-output",
+                                            "responses-api", "embeddings"),
+                                    "retryEnabled", true)));
+                    assertThat(status.toString())
+                            .doesNotContain("secret-named-key")
+                            .doesNotContain("secret-named-generation-model")
+                            .doesNotContain("secret-named-embedding-model")
+                            .doesNotContain("named.internal.example.test")
+                            .doesNotContain("23s");
+                });
     }
 
     @Test

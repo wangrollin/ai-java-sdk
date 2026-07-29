@@ -6,6 +6,8 @@ import io.wangrollin.ai.client.AiProviderPreset;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -58,6 +60,15 @@ public class AiSdkProperties {
      * Retry settings for transient provider failures.
      */
     private Retry retry = new Retry();
+
+    /**
+     * Additional named clients with fully independent provider configuration.
+     *
+     * <p>Named clients deliberately do not inherit credentials, endpoints, models,
+     * timeouts, or retry settings from the default client. This prevents a partial
+     * override from silently routing traffic through the wrong provider account.
+     */
+    private Map<String, Client> clients = new LinkedHashMap<>();
 
     public String getApiKey() {
         return apiKey;
@@ -123,6 +134,14 @@ public class AiSdkProperties {
         this.retry = retry == null ? new Retry() : retry;
     }
 
+    public Map<String, Client> getClients() {
+        return clients;
+    }
+
+    public void setClients(Map<String, Client> clients) {
+        this.clients = clients == null ? new LinkedHashMap<>() : new LinkedHashMap<>(clients);
+    }
+
     String requireApiKey() {
         return requireText(apiKey, "ai.sdk.api-key");
     }
@@ -168,6 +187,139 @@ public class AiSdkProperties {
             throw new IllegalStateException(propertyName + " must be configured");
         }
         return value;
+    }
+
+    /**
+     * Fully independent configuration for one entry under {@code ai.sdk.clients}.
+     */
+    public static class Client {
+        /** Provider API key used only by this named client. */
+        private String apiKey;
+
+        /** Default generation model used only by this named client. */
+        private String model;
+
+        /** Optional Embedding default, falling back to this client's generation model. */
+        private String embeddingModel;
+
+        /** Provider base URL used only by this named client. */
+        private String baseUrl;
+
+        /** Provider wire protocol selected for this named client. */
+        private AiProvider provider = AiProvider.OPENAI_COMPATIBLE;
+
+        /** Provider preset metadata selected for this named client. */
+        private AiProviderPreset providerPreset = AiProviderPreset.OPENAI;
+
+        /** HTTP connection and request timeout used only by this named client. */
+        private Duration timeout = AiClient.DEFAULT_TIMEOUT;
+
+        /** Retry policy used only by this named client. */
+        private Retry retry = new Retry();
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String apiKey) {
+            this.apiKey = apiKey;
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public String getEmbeddingModel() {
+            return embeddingModel;
+        }
+
+        public void setEmbeddingModel(String embeddingModel) {
+            this.embeddingModel = embeddingModel;
+        }
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public AiProvider getProvider() {
+            return provider;
+        }
+
+        public void setProvider(AiProvider provider) {
+            this.provider = provider == null ? AiProvider.OPENAI_COMPATIBLE : provider;
+        }
+
+        public AiProviderPreset getProviderPreset() {
+            return providerPreset;
+        }
+
+        public void setProviderPreset(AiProviderPreset providerPreset) {
+            this.providerPreset = providerPreset == null ? AiProviderPreset.OPENAI : providerPreset;
+        }
+
+        public Duration getTimeout() {
+            return timeout;
+        }
+
+        public void setTimeout(Duration timeout) {
+            this.timeout = timeout;
+        }
+
+        public Retry getRetry() {
+            return retry;
+        }
+
+        public void setRetry(Retry retry) {
+            this.retry = retry == null ? new Retry() : retry;
+        }
+
+        String requireApiKey(String prefix) {
+            return requireText(apiKey, prefix + ".api-key");
+        }
+
+        String requireModel(String prefix) {
+            return requireText(model, prefix + ".model");
+        }
+
+        String embeddingModelOrDefault(String prefix) {
+            if (embeddingModel == null) {
+                return requireModel(prefix);
+            }
+            return requireText(embeddingModel, prefix + ".embedding-model");
+        }
+
+        String requireBaseUrl(String prefix) {
+            return requireText(baseUrl, prefix + ".base-url");
+        }
+
+        Duration requireTimeout(String prefix) {
+            if (timeout == null) {
+                throw new IllegalStateException(prefix + ".timeout must not be null");
+            }
+            return timeout;
+        }
+
+        AiProvider requireProvider(String prefix) {
+            if (provider == null) {
+                throw new IllegalStateException(prefix + ".provider must not be null");
+            }
+            return provider;
+        }
+
+        AiProviderPreset requireProviderPreset(String prefix) {
+            if (providerPreset == null) {
+                throw new IllegalStateException(prefix + ".provider-preset must not be null");
+            }
+            return providerPreset;
+        }
     }
 
     /**
