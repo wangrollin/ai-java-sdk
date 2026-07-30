@@ -7,6 +7,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- Strict `FakeAiClient` interaction expectations that run request assertions at call time and a
+  `verifyComplete()` check that detects configured outcomes the application never consumed.
 - A Spring Boot `AiClientRegistry` for fully independent named provider clients, with backward-compatible
   default-client injection, safe Actuator summaries, and a compiled dual-client RAG example.
 - An asynchronous support-ticket triage workflow with bounded application-owned queue and job-state

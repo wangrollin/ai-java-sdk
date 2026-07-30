@@ -385,3 +385,30 @@ Implications:
   clients; credentials, endpoints, models, timeouts, prompts, outputs, and payloads remain hidden.
 - This feature is included in `0.3.0-SNAPSHOT` before stable release preparation rather than skipping
   the planned `v0.3.0` release line.
+
+## 2026-07-30 - Use Standard Assertion Callbacks for Strict Fake Interactions
+
+Decision: Extend `FakeAiClient` outcome methods with optional `Consumer<Request>` assertions and add
+an explicit `verifyComplete()` check. Do not add a framework-specific matcher DSL, require request
+value equality, or make strict completion verification automatic.
+
+Context:
+
+- Existing request histories support post-call inspection but do not identify an incorrect request
+  at the interaction where it occurred or detect configured outcomes that were never consumed.
+- JUnit, AssertJ, and other Java test libraries already provide expressive assertions and useful
+  failure messages; duplicating that behavior in an SDK matcher hierarchy would expand the public
+  API without improving provider behavior.
+- Request classes intentionally expose immutable fields but do not define whole-object value
+  equality, so exact object matching would introduce a separate compatibility decision.
+
+Implications:
+
+- A configured request assertion runs after history recording and before the matching result or
+  failure, including stream-opening and malformed-stream outcomes.
+- Assertion failures propagate unchanged, and `verifyComplete()` reports nonzero remaining outcome
+  counts with `AssertionError`.
+- Existing builder methods, request histories, missing-outcome errors, and non-strict tests remain
+  source- and behavior-compatible.
+- The feature remains independent of JUnit and AssertJ and is included in `v0.3.0` as the final M4
+  testing-experience enhancement before release preparation.

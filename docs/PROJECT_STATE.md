@@ -47,6 +47,8 @@ Completion criteria:
   adding broker or job-storage abstractions to the SDK.
 - The starter exposes an immutable named-client registry, safe Actuator summaries, and a compiled
   dual-client RAG wiring example without automatic routing or configuration inheritance.
+- `FakeAiClient` supports optional call-time request assertions and explicit verification that all
+  configured interactions were consumed, without depending on a test framework.
 - The full reactor remains green on the `0.3.0-SNAPSHOT` line before release preparation.
 
 ## M2 Audit Result
@@ -59,6 +61,10 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-07-30: Added strict `FakeAiClient` interaction expectations across Chat, Responses,
+  streaming, and Embeddings calls. Tests can use standard Java assertion callbacks at invocation
+  time and call `verifyComplete()` to detect expected interactions that never occurred, while the
+  existing outcome methods and immutable request histories remain compatible.
 - 2026-07-29: Added fully independent Spring Boot named clients through an immutable
   `AiClientRegistry`, retained the existing default client and narrow-interface injection behavior,
   extended Actuator with metadata-safe named summaries, and updated the in-memory RAG example to

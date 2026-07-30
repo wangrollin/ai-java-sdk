@@ -3,12 +3,39 @@
 `FakeAiClient` lets application tests exercise the SDK's `AiChatClient`, `AiResponseClient`, and
 `AiEmbeddingClient`
 contracts without API keys, network access, or provider availability. Configure outcomes in expected
-call order, pass the fake through the narrow client interface used by the application, and assert the
-requests recorded after the application code runs.
+call order, pass the fake through the narrow client interface used by the application, and assert
+requests either when each call occurs or through the immutable histories recorded afterward.
 
 The examples below use JUnit 5. A compilable framework-neutral version lives in
 `core/src/examples/java/io/wangrollin/ai/examples/FakeAiClientExample.java` and is checked by the
 normal Maven build.
+
+## Verify Strict Interactions
+
+Every result and failure method has an overload whose first argument is a `Consumer` for the matching
+request type. The callback runs after the request is recorded and before the configured result or
+failure is returned, so ordinary JUnit or AssertJ assertions produce familiar failure messages at
+the incorrect interaction.
+
+```java
+FakeAiClient fake = FakeAiClient.builder()
+    .chatResponse(request -> {
+        assertEquals("test-model", request.model());
+        assertEquals("Summarize the incident.", request.messages().get(0).content());
+    }, "synthetic summary")
+    .embeddingVector(request -> {
+        assertEquals(List.of("document one", "document two"), request.inputs());
+    }, 0.1, 0.2, 0.3)
+    .build();
+
+applicationUsing(fake).run();
+fake.verifyComplete();
+```
+
+Request assertions catch unexpected fields or call order immediately. `verifyComplete()` covers the
+opposite failure mode: it raises `AssertionError` with the remaining outcome counts when application
+code skips a configured Chat, Responses, streaming, or Embeddings interaction. The check is explicit
+and optional, so existing tests can continue using the fake as a simple stub.
 
 ## Assert Embedding Batches and Retrieval Inputs
 
@@ -41,14 +68,14 @@ test to provider JSON.
 ```java
 ChatResponseFormat format = ChatResponseFormat.jsonSchema("ticket_triage", schemaJson);
 FakeAiClient fake = FakeAiClient.builder()
-    .chatResponse("{\"queue\":\"billing\"}")
+    .chatResponse(request -> {
+        assertEquals(format, request.responseFormat());
+        assertEquals("The invoice export is failing.", request.messages().get(1).content());
+    }, "{\"queue\":\"billing\"}")
     .build();
 
 serviceUsing(fake).triage("The invoice export is failing.");
-
-ChatRequest recorded = fake.requests().get(0);
-assertEquals(format, recorded.responseFormat());
-assertEquals("The invoice export is failing.", recorded.messages().get(1).content());
+fake.verifyComplete();
 ```
 
 For Spring Boot service and controller examples, see the tests under

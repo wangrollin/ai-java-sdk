@@ -22,11 +22,136 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class FakeAiClientTest {
+    @Test
+    void runsStrictRequestAssertionsForEveryOperationKind() {
+        FakeAiClient client = FakeAiClient.builder()
+                .chatResponse(
+                        request -> assertEquals("chat", request.messages().get(0).content()),
+                        "chat response")
+                .streamDeltas(
+                        request -> assertEquals("chat stream", request.messages().get(0).content()),
+                        new ChatDelta("streamed", "stop"))
+                .responseResult(
+                        request -> assertEquals("response", request.input()),
+                        "response result")
+                .responseStreamDeltas(
+                        request -> assertEquals("response stream", request.input()),
+                        new ResponseDelta("streamed", false),
+                        new ResponseDelta("", true))
+                .embeddingVector(
+                        request -> assertEquals(List.of("embedding"), request.inputs()),
+                        0.1,
+                        0.2)
+                .build();
+
+        assertEquals("chat response", client.chat(chatRequest("chat")).text());
+        try (ChatStream stream = client.stream(chatRequest("chat stream"))) {
+            assertEquals("streamed", stream.iterator().next().text());
+        }
+        assertEquals("response result", client.respond(responseRequest("response")).text());
+        try (ResponseStream stream = client.streamResponse(responseRequest("response stream"))) {
+            assertEquals("streamed", stream.iterator().next().text());
+        }
+        assertEquals(List.of(0.1, 0.2), client.embed(embeddingRequest("embedding")).embeddings().get(0).vector());
+
+        assertDoesNotThrow(client::verifyComplete);
+    }
+
+    @Test
+    void runsStrictRequestAssertionsBeforeConfiguredFailures() {
+        AtomicInteger assertions = new AtomicInteger();
+        FakeAiClient client = FakeAiClient.builder()
+                .chatFailure(request -> assertions.incrementAndGet(), new AiException("chat failed"))
+                .streamFailure(request -> assertions.incrementAndGet(), new AiException("stream failed"))
+                .responseFailure(request -> assertions.incrementAndGet(), new AiException("response failed"))
+                .responseStreamFailure(
+                        request -> assertions.incrementAndGet(),
+                        new AiException("response stream failed"))
+                .embeddingFailure(request -> assertions.incrementAndGet(), new AiException("embedding failed"))
+                .build();
+
+        assertThrows(AiException.class, () -> client.chat(chatRequest("chat")));
+        assertThrows(AiException.class, () -> client.stream(chatRequest("stream")));
+        assertThrows(AiException.class, () -> client.respond(responseRequest("response")));
+        assertThrows(AiException.class, () -> client.streamResponse(responseRequest("response stream")));
+        assertThrows(AiException.class, () -> client.embed(embeddingRequest("embedding")));
+
+        assertEquals(5, assertions.get());
+        assertDoesNotThrow(client::verifyComplete);
+    }
+
+    @Test
+    void strictAssertionsRunWhenMalformedStreamsAreOpened() {
+        AtomicInteger assertions = new AtomicInteger();
+        FakeAiClient client = FakeAiClient.builder()
+                .streamMalformedEvent(request -> assertions.incrementAndGet(), "{\"choices\":[")
+                .responseStreamMalformedEvent(request -> assertions.incrementAndGet(), "{\"type\":")
+                .build();
+
+        try (ChatStream stream = client.stream(chatRequest("chat"))) {
+            assertEquals(1, assertions.get());
+            assertThrows(AiException.class, () -> stream.iterator().hasNext());
+        }
+        try (ResponseStream stream = client.streamResponse(responseRequest("response"))) {
+            assertEquals(2, assertions.get());
+            assertThrows(AiException.class, () -> stream.iterator().hasNext());
+        }
+
+        assertDoesNotThrow(client::verifyComplete);
+    }
+
+    @Test
+    void propagatesStrictRequestAssertionFailures() {
+        AssertionError expected = new AssertionError("unexpected prompt");
+        FakeAiClient client = FakeAiClient.builder()
+                .chatResponse(request -> {
+                    throw expected;
+                }, "unused")
+                .build();
+
+        AssertionError actual = assertThrows(AssertionError.class, () -> client.chat(chatRequest("chat")));
+
+        assertEquals(expected, actual);
+        assertEquals(List.of("chat"), client.requests().get(0).messages().stream()
+                .map(ChatMessage::content)
+                .toList());
+        assertDoesNotThrow(client::verifyComplete);
+    }
+
+    @Test
+    void verifyCompleteReportsEveryUnconsumedOutcomeKind() {
+        FakeAiClient client = FakeAiClient.builder()
+                .chatResponse("one")
+                .chatResponse("two")
+                .streamDeltas(new ChatDelta("stream", "stop"))
+                .responseResult("response")
+                .responseStreamDeltas(new ResponseDelta("stream", false))
+                .embeddingVector(0.1)
+                .build();
+
+        AssertionError error = assertThrows(AssertionError.class, client::verifyComplete);
+
+        assertEquals(
+                "Unconsumed fake outcomes: chat=2, chatStream=1, response=1, responseStream=1, embedding=1",
+                error.getMessage());
+    }
+
+    @Test
+    void rejectsNullStrictRequestAssertion() {
+        NullPointerException error = assertThrows(
+                NullPointerException.class,
+                () -> FakeAiClient.builder().chatResponse(null, "response"));
+
+        assertEquals("requestAssertion must not be null", error.getMessage());
+    }
+
     @Test
     void returnsEmbeddingResultsAndRecordsRequests() {
         EmbeddingResult expected = new EmbeddingResult(
@@ -305,5 +430,23 @@ class FakeAiClientTest {
 
         assertThrows(UnsupportedOperationException.class, () -> client.responseRequests().clear());
         assertEquals(1, client.responseRequests().size());
+    }
+
+    private static ChatRequest chatRequest(String content) {
+        return ChatRequest.builder()
+                .message(ChatMessage.user(content))
+                .build();
+    }
+
+    private static ResponseRequest responseRequest(String input) {
+        return ResponseRequest.builder()
+                .input(input)
+                .build();
+    }
+
+    private static EmbeddingRequest embeddingRequest(String input) {
+        return EmbeddingRequest.builder()
+                .input(input)
+                .build();
     }
 }

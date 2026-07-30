@@ -820,7 +820,10 @@ the auto-configuration when an application supplies its own client.
 
 ## Testing Support
 
-Application code can depend on the `AiChatClient` or `AiResponseClient` interfaces and use `FakeAiClient` in unit tests. The fake is fully in-memory: it does not require an API key, never opens a network connection, and records requests so tests can assert the prompt and generation options sent by the application.
+Application code can depend on the `AiChatClient`, `AiResponseClient`, or `AiEmbeddingClient`
+interfaces and use `FakeAiClient` in unit tests. The fake is fully in-memory: it does not require an
+API key, never opens a network connection, and can assert each request when it occurs as well as
+recording immutable request histories for later inspection.
 
 For focused application-test patterns covering structured-output assertions, tool-call fixtures,
 scripted fallback, and stream-consumption failures, see [`docs/TESTING.md`](docs/TESTING.md).
@@ -835,7 +838,13 @@ import io.wangrollin.ai.response.ResponseRequest;
 import io.wangrollin.ai.testing.FakeAiClient;
 
 FakeAiClient fake = FakeAiClient.builder()
-    .chatResponse("Test response")
+    .chatResponse(
+        request -> {
+            if (!"Hello".equals(request.messages().get(0).content())) {
+                throw new AssertionError("Unexpected chat prompt");
+            }
+        },
+        "Test response")
     .streamDeltas(
         new ChatDelta("Hel", null),
         new ChatDelta("lo", "stop"))
@@ -851,9 +860,16 @@ String text = client.chat(ChatRequest.builder()
 String responseText = responseClient.respond(ResponseRequest.builder()
     .input("Hello")
     .build()).text();
+
+fake.verifyComplete();
 ```
 
 `FakeAiClient` can also be configured with failures through `chatFailure(...)`, `streamFailure(...)`, `streamMalformedEvent(...)`, `responseFailure(...)`, `responseStreamFailure(...)`, and `responseStreamMalformedEvent(...)`, which is useful for testing retry wrappers, fallback behavior, and stream-consumption error handling in application code without calling a real provider.
+
+Every result and failure method has a request-assertion overload that accepts a standard Java
+`Consumer`. Tests can use JUnit, AssertJ, or their existing assertion library inside that callback.
+The optional `verifyComplete()` call fails with the remaining outcome counts when an expected Chat,
+Responses, streaming, or Embeddings interaction never occurred.
 
 Run the test suite with:
 

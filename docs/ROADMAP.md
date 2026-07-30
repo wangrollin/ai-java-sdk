@@ -93,6 +93,8 @@ Focus areas:
   failure codes, and a replaceable application queue seam.
 - A Spring Boot named-client registry for applications that use separate provider accounts or
   endpoints, while preserving the existing default-client injection contract.
+- Strict `FakeAiClient` request expectations and explicit completion verification for deterministic
+  application tests without a framework-specific matcher dependency.
 - Prepare and verify the `0.3.0-SNAPSHOT` development line before a later GitHub Release.
 
 Completion criteria:
@@ -107,6 +109,8 @@ Completion criteria:
   dynamic bean registration, implicit configuration inheritance, or automatic routing policy.
 - The asynchronous example is bounded and deterministic without presenting its in-memory queue as
   durable production infrastructure or reusable SDK API.
+- Application tests can assert requests when calls occur and detect configured fake interactions
+  that never happened, while existing history-based tests remain compatible.
 - Release preparation can remove `-SNAPSHOT` and publish `v0.3.0` without additional feature work.
 
 ## Later Candidate Milestones

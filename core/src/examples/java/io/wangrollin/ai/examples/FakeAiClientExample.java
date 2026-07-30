@@ -48,11 +48,17 @@ public final class FakeAiClientExample {
     }
 
     private static void assertStructuredRequestAssembly() {
+        ChatResponseFormat format = ChatResponseFormat.jsonSchema("ticket_triage", TRIAGE_SCHEMA);
         FakeAiClient fake = FakeAiClient.builder()
-                .chatResponse("{\"queue\":\"billing\"}")
+                .chatResponse(request -> {
+                    requireEquals(format, request.responseFormat(), "structured output format");
+                    requireEquals(
+                            "The invoice export is failing.",
+                            request.messages().get(1).content(),
+                            "assembled user prompt");
+                }, "{\"queue\":\"billing\"}")
                 .build();
         AiChatClient client = fake;
-        ChatResponseFormat format = ChatResponseFormat.jsonSchema("ticket_triage", TRIAGE_SCHEMA);
 
         client.chat(ChatRequest.builder()
                 .message(ChatMessage.system("Return only the requested JSON object."))
@@ -60,12 +66,9 @@ public final class FakeAiClientExample {
                 .responseFormat(format)
                 .build());
 
-        ChatRequest recorded = fake.requests().get(0);
-        requireEquals(format, recorded.responseFormat(), "structured output format");
-        requireEquals(
-                "The invoice export is failing.",
-                recorded.messages().get(1).content(),
-                "assembled user prompt");
+        // Immediate request assertions catch incorrect calls, while this final
+        // verification catches expected calls that the application omitted.
+        fake.verifyComplete();
     }
 
     private static void returnToolCallFixture() {
