@@ -412,3 +412,22 @@ Implications:
   source- and behavior-compatible.
 - The feature remains independent of JUnit and AssertJ and is included in `v0.3.0` as the final M4
   testing-experience enhancement before release preparation.
+
+## 2026-07-31 - Close M4 with the v0.3.0 GitHub Release
+
+Decision: Publish the completed M4 work as `v0.3.0` through the existing GitHub Release channel
+before beginning the next product capability on a `0.4.0-SNAPSHOT` development line.
+
+Context:
+
+- Embeddings, both RAG examples, smart retry scheduling, safe Actuator visibility, asynchronous
+  workflow evidence, named clients, and strict fake interactions are complete and deterministic.
+- Keeping the release boundary before further public API work gives adopters one stable coordinate
+  and keeps cancellation semantics out of an already completed milestone.
+
+Implications:
+
+- The release contains main, sources, and javadoc jars for core, Spring Boot starter, Micrometer,
+  and OpenTelemetry; example modules remain source-only verification modules.
+- The release commit is tagged exactly as `v0.3.0`, and subsequent work uses `0.4.0-SNAPSHOT`.
+- Live-provider compatibility probes remain optional and are not a release gate.

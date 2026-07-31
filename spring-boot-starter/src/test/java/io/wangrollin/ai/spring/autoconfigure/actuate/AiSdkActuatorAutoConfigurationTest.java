@@ -36,7 +36,7 @@ class AiSdkActuatorAutoConfigurationTest {
             Map<String, Object> status = context.getBean(AiSdkEndpoint.class).status();
 
             assertThat(status).containsExactlyInAnyOrderEntriesOf(Map.of(
-                    "sdkVersion", "0.3.0-SNAPSHOT",
+                    "sdkVersion", "0.3.0",
                     "provider", "openai-compatible",
                     "preset", "openai",
                     "sdkCapabilities", List.of(

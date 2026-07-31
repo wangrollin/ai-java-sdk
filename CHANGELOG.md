@@ -5,6 +5,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-07-31
+
 ### Added
 
 - Strict `FakeAiClient` interaction expectations that run request assertions at call time and a
@@ -30,7 +32,7 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Changed
 
-- Development on `main` now uses `0.3.0-SNAPSHOT` after the `v0.2.0` release.
+- The released modules now use stable `0.3.0` coordinates.
 - Clients and Spring Boot applications can configure a dedicated default Embedding model while
   retaining the generation default as a backward-compatible fallback.
 - Default payload diagnostics redact embedding vectors in addition to prompts, model output, tool
@@ -83,6 +85,7 @@ See [`docs/UPGRADING.md`](docs/UPGRADING.md) before moving an application from `
   Spring Boot auto-configuration, safe lifecycle events, redacted diagnostics, and `FakeAiClient`.
 - Established the initial Java-first SDK foundation.
 
-[Unreleased]: https://github.com/wangrollin/ai-java-sdk/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/wangrollin/ai-java-sdk/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/wangrollin/ai-java-sdk/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/wangrollin/ai-java-sdk/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/wangrollin/ai-java-sdk/releases/tag/v0.1.0

@@ -2,12 +2,20 @@
 
 ## Version Status
 
-`v0.2.0` is the latest tagged release. It is published through GitHub Releases rather than Maven
+`v0.3.0` is the latest tagged release. It is published through GitHub Releases rather than Maven
 Central or another public Maven repository. Check out the tag and run `mvn install` for normal Maven
 dependency resolution, or download the GitHub release assets when managing jars directly.
 
 All SDK modules used by one application should use the same version. Do not mix a released core jar
 with snapshot integration modules.
+
+## Upgrade from 0.2.0 to 0.3.0
+
+The `0.3.0` release is additive and does not require changes to existing Chat or Responses API
+calls. Applications can adopt Embeddings, named Spring clients, retry scheduling controls, and the
+strict fake-client verification API independently. Keep all selected SDK modules on `0.3.0` and
+review the new Spring properties before enabling retry jitter, `Retry-After` handling, named
+clients, or the optional Actuator endpoint.
 
 ## Upgrade from 0.1.0 to 0.2.0
 

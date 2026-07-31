@@ -63,7 +63,7 @@ Focus areas:
 
 ## M4 - v0.3.0 Embeddings, RAG, and Async Adoption
 
-Status: in progress
+Status: completed (2026-07-31)
 
 Intent:
 

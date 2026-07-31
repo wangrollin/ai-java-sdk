@@ -148,10 +148,11 @@ evidence level behind each preset and capability.
 
 ## Version Status
 
-`v0.2.0` is the latest tagged release. Development on `main` uses `0.3.0-SNAPSHOT` for the M4
-Embeddings and RAG work. Releases are distributed through GitHub Releases rather than a
-public Maven repository. Build the tag locally with `mvn install`, or download the release assets
-from GitHub when managing the jars directly, and keep all SDK modules on the same version.
+`v0.3.0` is the latest tagged release. It includes the M4 Embeddings, RAG, retry control,
+Actuator, asynchronous workflow, named-client, and testing improvements. Releases are distributed
+through GitHub Releases rather than a public Maven repository. Build the tag locally with
+`mvn install`, or download the release assets from GitHub when managing the jars directly, and keep
+all SDK modules on the same version.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for release contents and
 [`docs/UPGRADING.md`](docs/UPGRADING.md) for the `0.1.0` to `0.2.0` migration requirements.

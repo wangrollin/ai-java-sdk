@@ -17,7 +17,7 @@ metrics, tracing, and testing support first-class.
 
 Name: M4 - v0.3.0 Embeddings, RAG, and Async Adoption
 
-Status: in progress
+Status: completed (2026-07-31)
 
 Goal:
 
@@ -61,6 +61,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-07-31: Prepared the stable `v0.3.0` release after completing the M4 Embeddings, RAG,
+  retry-control, Actuator, asynchronous workflow, named-client, and strict testing work. Stable
+  coordinates and release documentation are aligned for deterministic GitHub Release publication.
 - 2026-07-30: Added strict `FakeAiClient` interaction expectations across Chat, Responses,
   streaming, and Embeddings calls. Tests can use standard Java assertion callbacks at invocation
   time and call `verifyComplete()` to detect expected interactions that never occurred, while the
@@ -173,8 +176,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Next Candidates
 
-1. Prepare the stable `v0.3.0` coordinates, release documentation, and GitHub Release assets now
-   that deterministic M4 verification is complete.
+1. Start the next snapshot line with explicit per-call cancellation and total-deadline controls
+   across synchronous, retrying, and streaming operations.
 2. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 3. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
