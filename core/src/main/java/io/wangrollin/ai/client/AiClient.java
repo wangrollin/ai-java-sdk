@@ -9,9 +9,13 @@ import io.wangrollin.ai.diagnostic.AiRedactionPolicy;
 import io.wangrollin.ai.embedding.EmbeddingRequest;
 import io.wangrollin.ai.embedding.EmbeddingResult;
 import io.wangrollin.ai.embedding.EmbeddingUsage;
+import io.wangrollin.ai.error.AiCallCancelledException;
+import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.error.AiError;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.event.AiEventListener;
+import io.wangrollin.ai.internal.control.AiCallControl;
+import io.wangrollin.ai.internal.control.AiControlledInputStream;
 import io.wangrollin.ai.internal.http.AiHttpExecutor;
 import io.wangrollin.ai.internal.http.AiHttpRequestSpec;
 import io.wangrollin.ai.internal.http.AiHttpResult;
@@ -23,6 +27,7 @@ import io.wangrollin.ai.response.ResponseRequest;
 import io.wangrollin.ai.response.ResponseResult;
 import io.wangrollin.ai.response.ResponseStream;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -30,6 +35,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * HTTP implementation of {@link AiChatClient}.
@@ -104,310 +111,412 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
 
     @Override
     public EmbeddingResult embed(EmbeddingRequest request) {
-        Objects.requireNonNull(request, "request must not be null");
-        ProviderRequestSpec providerRequest = providerAdapter.embeddingRequest(request, defaultEmbeddingModel);
-        HttpRequest httpRequest = providerHttpRequestBuilder(providerRequest)
-                .timeout(timeout)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()))
-                .build();
+        return embed(request, AiCallOptions.none());
+    }
 
-        AiHttpResult<String> result = httpExecutor.send(new AiHttpRequestSpec(
-                httpRequest,
-                "embedding request",
-                providerRequest.operation(),
-                providerRequest.model(),
-                providerRequest.path(),
-                false,
-                providerRequest.body()), HttpResponse.BodyHandlers.ofString());
-        HttpResponse<String> response = result.response();
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            httpExecutor.emitPayloadFailure(
-                    providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
-                    response.statusCode(), response.body());
-            AiException exception = providerResponseException(
-                    "Embedding request", response.statusCode(), response.body());
-            httpExecutor.emitFailure(
-                    providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
-                    result.attempt(), response.statusCode(), result.duration(), exception);
-            throw exception;
-        }
-        try {
-            httpExecutor.emitPayloadResponse(
-                    providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
-                    response.statusCode(), response.body());
-            EmbeddingResult embeddingResult = providerAdapter.parseEmbeddingResult(response.body());
-            validateEmbeddingResult(request, embeddingResult);
-            EmbeddingUsage usage = embeddingResult.usage();
-            httpExecutor.emitSuccess(
+    @Override
+    public EmbeddingResult embed(EmbeddingRequest request, AiCallOptions options) {
+        Objects.requireNonNull(request, "request must not be null");
+        Objects.requireNonNull(options, "options must not be null");
+        try (AiCallControl control = AiCallControl.start(options)) {
+            control.throwIfStopped("Embedding request");
+            ProviderRequestSpec providerRequest = providerAdapter.embeddingRequest(request, defaultEmbeddingModel);
+            HttpRequest httpRequest = providerHttpRequestBuilder(providerRequest)
+                    .timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()))
+                    .build();
+
+            AiHttpResult<String> result = httpExecutor.send(new AiHttpRequestSpec(
+                    httpRequest,
+                    "embedding request",
                     providerRequest.operation(),
-                    eventModel(providerRequest.model(), embeddingResult.model()),
+                    providerRequest.model(),
                     providerRequest.path(),
                     false,
-                    result.attempt(),
-                    response.statusCode(),
-                    result.duration(),
-                    null,
-                    usage == null ? null : new ChatUsage(
-                            usage.inputTokens(), 0, usage.totalTokens()));
-            return embeddingResult;
-        } catch (AiException e) {
-            httpExecutor.emitFailure(
-                    providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
-                    result.attempt(), response.statusCode(), result.duration(), e);
-            throw e;
+                    providerRequest.body()), HttpResponse.BodyHandlers.ofString(), control);
+            HttpResponse<String> response = result.response();
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                checkCallControl(
+                        control, "Embedding request", providerRequest, result, response.statusCode());
+                httpExecutor.emitPayloadFailure(
+                        providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
+                        response.statusCode(), response.body());
+                AiException exception = providerResponseException(
+                        "Embedding request", response.statusCode(), response.body());
+                httpExecutor.emitFailure(
+                        providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
+                        result.attempt(), response.statusCode(), result.duration(), exception);
+                throw exception;
+            }
+            try {
+                control.throwIfStopped("Embedding request");
+                httpExecutor.emitPayloadResponse(
+                        providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
+                        response.statusCode(), response.body());
+                EmbeddingResult embeddingResult = providerAdapter.parseEmbeddingResult(response.body());
+                validateEmbeddingResult(request, embeddingResult);
+                control.throwIfStopped("Embedding request");
+                EmbeddingUsage usage = embeddingResult.usage();
+                httpExecutor.emitSuccess(
+                        providerRequest.operation(),
+                        eventModel(providerRequest.model(), embeddingResult.model()),
+                        providerRequest.path(),
+                        false,
+                        result.attempt(),
+                        response.statusCode(),
+                        result.duration(),
+                        null,
+                        usage == null ? null : new ChatUsage(
+                                usage.inputTokens(), 0, usage.totalTokens()));
+                return embeddingResult;
+            } catch (AiException e) {
+                httpExecutor.emitFailure(
+                        providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
+                        result.attempt(), response.statusCode(), result.duration(), e);
+                throw e;
+            }
         }
     }
 
     @Override
     public ChatResponse chat(ChatRequest request) {
-        Objects.requireNonNull(request, "request must not be null");
-        ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, false);
-        HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
-                .timeout(timeout)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
-        HttpRequest httpRequest = httpRequestBuilder.build();
+        return chat(request, AiCallOptions.none());
+    }
 
-        AiHttpResult<String> result = httpExecutor.send(new AiHttpRequestSpec(
-                httpRequest,
-                "chat request",
-                providerRequest.operation(),
-                providerRequest.model(),
-                providerRequest.path(),
-                providerRequest.stream(),
-                providerRequest.body()), HttpResponse.BodyHandlers.ofString());
-        HttpResponse<String> response = result.response();
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            httpExecutor.emitPayloadFailure(
+    @Override
+    public ChatResponse chat(ChatRequest request, AiCallOptions options) {
+        Objects.requireNonNull(request, "request must not be null");
+        Objects.requireNonNull(options, "options must not be null");
+        try (AiCallControl control = AiCallControl.start(options)) {
+            control.throwIfStopped("Chat request");
+            ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, false);
+            HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
+                    .timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
+            HttpRequest httpRequest = httpRequestBuilder.build();
+
+            AiHttpResult<String> result = httpExecutor.send(new AiHttpRequestSpec(
+                    httpRequest,
+                    "chat request",
                     providerRequest.operation(),
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    response.statusCode(),
-                    response.body());
-            AiException exception = providerResponseException("Chat request", response.statusCode(), response.body());
-            httpExecutor.emitFailure(
-                    providerRequest.operation(),
-                    providerRequest.model(),
-                    providerRequest.path(),
-                    providerRequest.stream(),
-                    result.attempt(),
-                    response.statusCode(),
-                    result.duration(),
-                    exception);
-            throw exception;
-        }
-        try {
-            httpExecutor.emitPayloadResponse(
-                    providerRequest.operation(),
-                    providerRequest.model(),
-                    providerRequest.path(),
-                    providerRequest.stream(),
-                    response.statusCode(),
-                    response.body());
-            ChatResponse chatResponse = providerAdapter.parseChatResponse(response.body());
-            httpExecutor.emitSuccess(
-                    providerRequest.operation(),
-                    eventModel(providerRequest.model(), chatResponse.model()),
-                    providerRequest.path(),
-                    providerRequest.stream(),
-                    result.attempt(),
-                    response.statusCode(),
-                    result.duration(),
-                    chatResponse.finishReason(),
-                    chatResponse.usage());
-            return chatResponse;
-        } catch (AiException e) {
-            httpExecutor.emitFailure(
-                    providerRequest.operation(),
-                    providerRequest.model(),
-                    providerRequest.path(),
-                    providerRequest.stream(),
-                    result.attempt(),
-                    response.statusCode(),
-                    result.duration(),
-                    e);
-            throw e;
+                    providerRequest.body()), HttpResponse.BodyHandlers.ofString(), control);
+            HttpResponse<String> response = result.response();
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                checkCallControl(control, "Chat request", providerRequest, result, response.statusCode());
+                httpExecutor.emitPayloadFailure(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        response.statusCode(),
+                        response.body());
+                AiException exception = providerResponseException(
+                        "Chat request", response.statusCode(), response.body());
+                httpExecutor.emitFailure(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        result.attempt(),
+                        response.statusCode(),
+                        result.duration(),
+                        exception);
+                throw exception;
+            }
+            try {
+                control.throwIfStopped("Chat request");
+                httpExecutor.emitPayloadResponse(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        response.statusCode(),
+                        response.body());
+                ChatResponse chatResponse = providerAdapter.parseChatResponse(response.body());
+                control.throwIfStopped("Chat request");
+                httpExecutor.emitSuccess(
+                        providerRequest.operation(),
+                        eventModel(providerRequest.model(), chatResponse.model()),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        result.attempt(),
+                        response.statusCode(),
+                        result.duration(),
+                        chatResponse.finishReason(),
+                        chatResponse.usage());
+                return chatResponse;
+            } catch (AiException e) {
+                httpExecutor.emitFailure(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        result.attempt(),
+                        response.statusCode(),
+                        result.duration(),
+                        e);
+                throw e;
+            }
         }
     }
 
     @Override
     public ChatStream stream(ChatRequest request) {
-        Objects.requireNonNull(request, "request must not be null");
-        ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, true);
-        HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
-                .timeout(timeout)
-                .header("Content-Type", "application/json")
-                .header("Accept", "text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
-        HttpRequest httpRequest = httpRequestBuilder.build();
+        return stream(request, AiCallOptions.none());
+    }
 
-        AiHttpResult<InputStream> result = httpExecutor.send(new AiHttpRequestSpec(
-                httpRequest,
-                "streaming chat request",
-                providerRequest.operation(),
-                providerRequest.model(),
-                providerRequest.path(),
-                providerRequest.stream(),
-                providerRequest.body()), HttpResponse.BodyHandlers.ofInputStream());
-        HttpResponse<InputStream> response = result.response();
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            String errorBody = AiHttpExecutor.readBody(response.body());
-            httpExecutor.emitPayloadFailure(
+    @Override
+    public ChatStream stream(ChatRequest request, AiCallOptions options) {
+        Objects.requireNonNull(request, "request must not be null");
+        Objects.requireNonNull(options, "options must not be null");
+        AiCallControl control = AiCallControl.start(options);
+        boolean lifetimeTransferred = false;
+        InputStream controlledBody = null;
+        try {
+            control.throwIfStopped("Streaming chat request");
+            ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, true);
+            HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
+                    .timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
+            HttpRequest httpRequest = httpRequestBuilder.build();
+
+            AiHttpResult<InputStream> result = httpExecutor.send(new AiHttpRequestSpec(
+                    httpRequest,
+                    "streaming chat request",
                     providerRequest.operation(),
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    response.statusCode(),
-                    errorBody);
-            AiException exception = providerResponseException(
-                    "Streaming chat request",
-                    response.statusCode(),
-                    errorBody);
-            httpExecutor.emitFailure(
-                    providerRequest.operation(),
-                    providerRequest.model(),
-                    providerRequest.path(),
-                    providerRequest.stream(),
-                    result.attempt(),
-                    response.statusCode(),
-                    result.duration(),
-                    exception);
-            throw exception;
-        }
-        httpExecutor.emitSuccess(
-                providerRequest.operation(),
-                providerRequest.model(),
-                providerRequest.path(),
-                providerRequest.stream(),
-                result.attempt(),
-                response.statusCode(),
-                result.duration(),
-                null,
-                null);
-        long streamOpenNanos = System.nanoTime();
-        return new ChatStream(
-                response.body(),
-                (event, data) -> providerAdapter.parseChatStreamDelta(event, data),
-                failure -> httpExecutor.emitFailure(
+                    providerRequest.body()), HttpResponse.BodyHandlers.ofInputStream(), control);
+            HttpResponse<InputStream> response = result.response();
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                String errorBody;
+                try {
+                    errorBody = readBodyWithControl(
+                            response.body(), control, "Streaming chat request");
+                } catch (AiCallCancelledException | AiDeadlineExceededException failure) {
+                    emitCallControlFailure(providerRequest, result, response.statusCode(), failure);
+                    throw failure;
+                }
+                httpExecutor.emitPayloadFailure(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        response.statusCode(),
+                        errorBody);
+                AiException exception = providerResponseException(
+                        "Streaming chat request",
+                        response.statusCode(),
+                        errorBody);
+                httpExecutor.emitFailure(
                         providerRequest.operation(),
                         providerRequest.model(),
                         providerRequest.path(),
                         providerRequest.stream(),
                         result.attempt(),
                         response.statusCode(),
-                        result.duration().plus(AiHttpExecutor.elapsedSince(streamOpenNanos)),
-                        failure));
+                        result.duration(),
+                        exception);
+                throw exception;
+            }
+            controlledBody = new AiControlledInputStream(
+                    response.body(), control, "Streaming chat request");
+            checkCallControl(
+                    control, "Streaming chat request", providerRequest, result, response.statusCode());
+            httpExecutor.emitSuccess(
+                    providerRequest.operation(),
+                    providerRequest.model(),
+                    providerRequest.path(),
+                    providerRequest.stream(),
+                    result.attempt(),
+                    response.statusCode(),
+                    result.duration(),
+                    null,
+                    null);
+            long streamOpenNanos = System.nanoTime();
+            Consumer<AiException> failureListener = streamFailureListener(
+                    control,
+                    "Streaming chat request",
+                    providerRequest,
+                    result,
+                    response.statusCode(),
+                    streamOpenNanos);
+            ChatStream stream = new ChatStream(
+                    controlledBody,
+                    (event, data) -> providerAdapter.parseChatStreamDelta(event, data),
+                    failureListener);
+            lifetimeTransferred = true;
+            return stream;
+        } finally {
+            if (!lifetimeTransferred) {
+                closeQuietly(controlledBody);
+                control.close();
+            }
+        }
     }
 
     @Override
     public ResponseResult respond(ResponseRequest request) {
-        Objects.requireNonNull(request, "request must not be null");
-        ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, false);
-        HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
-                .timeout(timeout)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
-        HttpRequest httpRequest = httpRequestBuilder.build();
+        return respond(request, AiCallOptions.none());
+    }
 
-        AiHttpResult<String> result = httpExecutor.send(new AiHttpRequestSpec(
-                httpRequest,
-                "response request",
-                providerRequest.operation(),
-                providerRequest.model(),
-                providerRequest.path(),
-                providerRequest.stream(),
-                providerRequest.body()), HttpResponse.BodyHandlers.ofString());
-        HttpResponse<String> response = result.response();
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            httpExecutor.emitPayloadFailure(
+    @Override
+    public ResponseResult respond(ResponseRequest request, AiCallOptions options) {
+        Objects.requireNonNull(request, "request must not be null");
+        Objects.requireNonNull(options, "options must not be null");
+        try (AiCallControl control = AiCallControl.start(options)) {
+            control.throwIfStopped("Response request");
+            ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, false);
+            HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
+                    .timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
+            HttpRequest httpRequest = httpRequestBuilder.build();
+
+            AiHttpResult<String> result = httpExecutor.send(new AiHttpRequestSpec(
+                    httpRequest,
+                    "response request",
                     providerRequest.operation(),
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    response.statusCode(),
-                    response.body());
-            AiException exception = providerResponseException("Response request", response.statusCode(), response.body());
-            httpExecutor.emitFailure(
-                    providerRequest.operation(),
-                    providerRequest.model(),
-                    providerRequest.path(),
-                    providerRequest.stream(),
-                    result.attempt(),
-                    response.statusCode(),
-                    result.duration(),
-                    exception);
-            throw exception;
-        }
-        try {
-            httpExecutor.emitPayloadResponse(
-                    providerRequest.operation(),
-                    providerRequest.model(),
-                    providerRequest.path(),
-                    providerRequest.stream(),
-                    response.statusCode(),
-                    response.body());
-            ResponseResult responseResult = providerAdapter.parseResponseResult(response.body());
-            httpExecutor.emitSuccess(
-                    providerRequest.operation(),
-                    responseResult.model() == null ? providerRequest.model() : responseResult.model(),
-                    providerRequest.path(),
-                    providerRequest.stream(),
-                    result.attempt(),
-                    response.statusCode(),
-                    result.duration(),
-                    responseResult.status(),
-                    null);
-            return responseResult;
-        } catch (AiException e) {
-            httpExecutor.emitFailure(
-                    providerRequest.operation(),
-                    providerRequest.model(),
-                    providerRequest.path(),
-                    providerRequest.stream(),
-                    result.attempt(),
-                    response.statusCode(),
-                    result.duration(),
-                    e);
-            throw e;
+                    providerRequest.body()), HttpResponse.BodyHandlers.ofString(), control);
+            HttpResponse<String> response = result.response();
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                checkCallControl(
+                        control, "Response request", providerRequest, result, response.statusCode());
+                httpExecutor.emitPayloadFailure(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        response.statusCode(),
+                        response.body());
+                AiException exception = providerResponseException(
+                        "Response request", response.statusCode(), response.body());
+                httpExecutor.emitFailure(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        result.attempt(),
+                        response.statusCode(),
+                        result.duration(),
+                        exception);
+                throw exception;
+            }
+            try {
+                control.throwIfStopped("Response request");
+                httpExecutor.emitPayloadResponse(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        response.statusCode(),
+                        response.body());
+                ResponseResult responseResult = providerAdapter.parseResponseResult(response.body());
+                control.throwIfStopped("Response request");
+                httpExecutor.emitSuccess(
+                        providerRequest.operation(),
+                        responseResult.model() == null ? providerRequest.model() : responseResult.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        result.attempt(),
+                        response.statusCode(),
+                        result.duration(),
+                        responseResult.status(),
+                        null);
+                return responseResult;
+            } catch (AiException e) {
+                httpExecutor.emitFailure(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        result.attempt(),
+                        response.statusCode(),
+                        result.duration(),
+                        e);
+                throw e;
+            }
         }
     }
 
     @Override
     public ResponseStream streamResponse(ResponseRequest request) {
-        Objects.requireNonNull(request, "request must not be null");
-        ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, true);
-        HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
-                .timeout(timeout)
-                .header("Content-Type", "application/json")
-                .header("Accept", "text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
-        HttpRequest httpRequest = httpRequestBuilder.build();
+        return streamResponse(request, AiCallOptions.none());
+    }
 
-        AiHttpResult<InputStream> result = httpExecutor.send(new AiHttpRequestSpec(
-                httpRequest,
-                "streaming response request",
-                providerRequest.operation(),
-                providerRequest.model(),
-                providerRequest.path(),
-                providerRequest.stream(),
-                providerRequest.body()), HttpResponse.BodyHandlers.ofInputStream());
-        HttpResponse<InputStream> response = result.response();
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            String errorBody = AiHttpExecutor.readBody(response.body());
-            httpExecutor.emitPayloadFailure(
+    @Override
+    public ResponseStream streamResponse(ResponseRequest request, AiCallOptions options) {
+        Objects.requireNonNull(request, "request must not be null");
+        Objects.requireNonNull(options, "options must not be null");
+        AiCallControl control = AiCallControl.start(options);
+        boolean lifetimeTransferred = false;
+        InputStream controlledBody = null;
+        try {
+            control.throwIfStopped("Streaming response request");
+            ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, true);
+            HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
+                    .timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
+            HttpRequest httpRequest = httpRequestBuilder.build();
+
+            AiHttpResult<InputStream> result = httpExecutor.send(new AiHttpRequestSpec(
+                    httpRequest,
+                    "streaming response request",
                     providerRequest.operation(),
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    response.statusCode(),
-                    errorBody);
-            AiException exception = providerResponseException(
-                    "Streaming response request",
-                    response.statusCode(),
-                    errorBody);
-            httpExecutor.emitFailure(
+                    providerRequest.body()), HttpResponse.BodyHandlers.ofInputStream(), control);
+            HttpResponse<InputStream> response = result.response();
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                String errorBody;
+                try {
+                    errorBody = readBodyWithControl(
+                            response.body(), control, "Streaming response request");
+                } catch (AiCallCancelledException | AiDeadlineExceededException failure) {
+                    emitCallControlFailure(providerRequest, result, response.statusCode(), failure);
+                    throw failure;
+                }
+                httpExecutor.emitPayloadFailure(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        response.statusCode(),
+                        errorBody);
+                AiException exception = providerResponseException(
+                        "Streaming response request",
+                        response.statusCode(),
+                        errorBody);
+                httpExecutor.emitFailure(
+                        providerRequest.operation(),
+                        providerRequest.model(),
+                        providerRequest.path(),
+                        providerRequest.stream(),
+                        result.attempt(),
+                        response.statusCode(),
+                        result.duration(),
+                        exception);
+                throw exception;
+            }
+            controlledBody = new AiControlledInputStream(
+                    response.body(), control, "Streaming response request");
+            checkCallControl(
+                    control, "Streaming response request", providerRequest, result, response.statusCode());
+            httpExecutor.emitSuccess(
                     providerRequest.operation(),
                     providerRequest.model(),
                     providerRequest.path(),
@@ -415,32 +524,120 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     result.attempt(),
                     response.statusCode(),
                     result.duration(),
-                    exception);
-            throw exception;
+                    null,
+                    null);
+            long streamOpenNanos = System.nanoTime();
+            Consumer<AiException> failureListener = streamFailureListener(
+                    control,
+                    "Streaming response request",
+                    providerRequest,
+                    result,
+                    response.statusCode(),
+                    streamOpenNanos);
+            ResponseStream stream = new ResponseStream(
+                    controlledBody,
+                    providerAdapter::parseResponseStreamDelta,
+                    failureListener);
+            lifetimeTransferred = true;
+            return stream;
+        } finally {
+            if (!lifetimeTransferred) {
+                closeQuietly(controlledBody);
+                control.close();
+            }
         }
-        httpExecutor.emitSuccess(
+    }
+
+    private void checkCallControl(
+            AiCallControl control,
+            String requestDescription,
+            ProviderRequestSpec providerRequest,
+            AiHttpResult<?> result,
+            int statusCode) {
+        try {
+            control.throwIfStopped(requestDescription);
+        } catch (AiCallCancelledException | AiDeadlineExceededException failure) {
+            emitCallControlFailure(providerRequest, result, statusCode, failure);
+            throw failure;
+        }
+    }
+
+    private void emitCallControlFailure(
+            ProviderRequestSpec providerRequest,
+            AiHttpResult<?> result,
+            int statusCode,
+            AiException failure) {
+        httpExecutor.emitFailure(
                 providerRequest.operation(),
                 providerRequest.model(),
                 providerRequest.path(),
                 providerRequest.stream(),
                 result.attempt(),
-                response.statusCode(),
+                statusCode,
                 result.duration(),
-                null,
-                null);
-        long streamOpenNanos = System.nanoTime();
-        return new ResponseStream(
-                response.body(),
-                providerAdapter::parseResponseStreamDelta,
-                failure -> httpExecutor.emitFailure(
+                failure);
+    }
+
+    private Consumer<AiException> streamFailureListener(
+            AiCallControl control,
+            String requestDescription,
+            ProviderRequestSpec providerRequest,
+            AiHttpResult<?> result,
+            int statusCode,
+            long streamOpenNanos) {
+        AtomicBoolean emitted = new AtomicBoolean();
+        Consumer<AiException> listener = failure -> {
+            if (emitted.compareAndSet(false, true)) {
+                httpExecutor.emitFailure(
                         providerRequest.operation(),
                         providerRequest.model(),
                         providerRequest.path(),
                         providerRequest.stream(),
                         result.attempt(),
-                        response.statusCode(),
+                        statusCode,
                         result.duration().plus(AiHttpExecutor.elapsedSince(streamOpenNanos)),
-                        failure));
+                        failure);
+            }
+        };
+        // Emit a terminal signal even when a caller cancels a returned stream
+        // but never asks the iterator for another item. A later read observes
+        // the same exception, and the atomic guard prevents duplicate events.
+        control.onTermination(() -> {
+            AiException failure = control.failure(requestDescription, null);
+            if (failure != null) {
+                listener.accept(failure);
+            }
+        });
+        return listener;
+    }
+
+    private static void closeQuietly(InputStream body) {
+        if (body == null) {
+            return;
+        }
+        try {
+            body.close();
+        } catch (IOException | RuntimeException ignored) {
+            // Preserve the primary stream-opening failure while still making a
+            // best effort to release the provider response body.
+        }
+    }
+
+    private static String readBodyWithControl(
+            InputStream body,
+            AiCallControl control,
+            String requestDescription) {
+        try (AiCallControl.Registration ignored = control.onTermination(() -> closeQuietly(body))) {
+            try {
+                return AiHttpExecutor.readBody(body);
+            } catch (AiException failure) {
+                AiException stopped = control.failure(requestDescription, failure);
+                if (stopped != null) {
+                    throw stopped;
+                }
+                throw failure;
+            }
+        }
     }
 
     private URI providerUri(ProviderRequestSpec providerRequest) {

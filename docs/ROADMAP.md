@@ -113,6 +113,31 @@ Completion criteria:
   that never happened, while existing history-based tests remain compatible.
 - Release preparation can remove `-SNAPSHOT` and publish `v0.3.0` without additional feature work.
 
+## M5 - Per-Call Cancellation and Deadlines
+
+Status: completed (2026-08-01)
+
+Intent:
+
+- Let Java backend request and job owners stop AI work without interrupting arbitrary worker threads.
+- Bound one complete logical call across individual HTTP attempts, retry delays, parsing, and lazy
+  stream consumption while preserving the existing client-level per-attempt timeout.
+- Keep execution controls local and provider-neutral rather than adding them to provider payloads or
+  Spring Boot global configuration.
+
+Outcome:
+
+- Chat, Responses, and Embeddings interfaces accept optional `AiCallOptions` while retaining their
+  original method signatures and behavior.
+- Thread-safe cancellation stops pending HTTP futures and retry waits; total timeouts use the same
+  path and expose distinct cancellation and deadline exceptions.
+- Chat and Responses streams close their response bodies on cancellation or expiry, emit one safe
+  failure signal, and continue to treat ordinary caller close as a normal early stop.
+- `FakeAiClient`, compiled usage, and deterministic transport and stream tests cover the new call
+  control contract without adding artificial fake latency.
+- The feature remains unreleased on the existing repository coordinates as explicitly requested;
+  no version, tag, or Release work is part of this milestone.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

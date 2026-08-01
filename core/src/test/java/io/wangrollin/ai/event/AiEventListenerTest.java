@@ -7,8 +7,11 @@ import io.wangrollin.ai.chat.ChatRequest;
 import io.wangrollin.ai.chat.ChatResponse;
 import io.wangrollin.ai.chat.ChatStream;
 import io.wangrollin.ai.chat.ChatUsage;
+import io.wangrollin.ai.client.AiCallOptions;
+import io.wangrollin.ai.client.AiCancellationTokenSource;
 import io.wangrollin.ai.client.AiClient;
 import io.wangrollin.ai.client.RetryPolicy;
+import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -263,6 +266,35 @@ class AiEventListenerTest {
         assertEquals(1, listener.succeeded.size());
         assertEquals("stream", listener.succeeded.get(0).operation());
         assertTrue(listener.failed.isEmpty());
+    }
+
+    @Test
+    void explicitStreamCancellationEmitsOneFailureWithoutFurtherIteration() throws Exception {
+        RecordingAiEventListener listener = new RecordingAiEventListener();
+        startServer(exchange -> respondStream(exchange, """
+                data: {"choices":[{"delta":{"content":"available"},"finish_reason":null}]}
+
+                data: [DONE]
+
+                """));
+        AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
+        AiCallOptions options = AiCallOptions.builder()
+                .cancellationToken(cancellation.token())
+                .build();
+
+        try (ChatStream stream = testClient(listener).stream(ChatRequest.builder()
+                .message(ChatMessage.user("secret prompt"))
+                .build(), options)) {
+            cancellation.cancel();
+
+            assertEquals(1, listener.succeeded.size());
+            assertEquals(1, listener.failed.size());
+            assertEquals(AiCallCancelledException.class.getName(), listener.failed.get(0).exceptionType());
+            assertFalse(listener.failed.get(0).message().contains("secret prompt"));
+
+            assertThrows(AiCallCancelledException.class, () -> stream.iterator().hasNext());
+            assertEquals(1, listener.failed.size());
+        }
     }
 
     @Test

@@ -5,6 +5,19 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ## [Unreleased]
 
+### Added
+
+- Per-call `AiCallOptions` with thread-safe cancellation tokens and end-to-end total timeouts across
+  Chat, Responses, Embeddings, retry waits, and complete streaming consumption.
+- Dedicated `AiCallCancelledException` and `AiDeadlineExceededException` failure types, safe
+  lifecycle telemetry, deterministic fake-client pre-cancellation behavior, and a compiled usage
+  example.
+
+### Changed
+
+- HTTP attempts now use a cancellable asynchronous transport future behind the existing synchronous
+  client contracts; methods without call options retain their previous behavior.
+
 ## [0.3.0] - 2026-07-31
 
 ### Added

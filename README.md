@@ -61,6 +61,7 @@ The SDK now includes the first production-oriented layers around that foundation
 - [x] Internal provider adapter boundary with OpenAI-compatible support as the default implementation.
 - [x] Provider presets for common OpenAI-compatible model services and Anthropic.
 - [x] Batch-oriented OpenAI-compatible Embeddings API with ordered vectors and token usage.
+- [x] Per-call cancellation and end-to-end timeouts across synchronous, retrying, and streaming operations.
 - [x] Compilable examples for chat, streaming, responses, tool calling, diagnostics, metrics, and tests.
 
 ## Spring Boot Workflow Example
@@ -154,6 +155,10 @@ through GitHub Releases rather than a public Maven repository. Build the tag loc
 `mvn install`, or download the release assets from GitHub when managing the jars directly, and keep
 all SDK modules on the same version.
 
+The current `main` branch additionally contains unreleased per-call cancellation and end-to-end
+timeout controls. Its Maven coordinates intentionally remain unchanged for this development
+iteration; no newer artifact or GitHub Release has been published.
+
 See [`CHANGELOG.md`](CHANGELOG.md) for release contents and
 [`docs/UPGRADING.md`](docs/UPGRADING.md) for the `0.1.0` to `0.2.0` migration requirements.
 
@@ -182,6 +187,8 @@ The first implementation milestone supports synchronous and streaming OpenAI-com
 
 ```java
 import io.wangrollin.ai.client.AiClient;
+import io.wangrollin.ai.client.AiCallOptions;
+import io.wangrollin.ai.client.AiCancellationTokenSource;
 import io.wangrollin.ai.client.AiChatClient;
 import io.wangrollin.ai.client.AiEmbeddingClient;
 import io.wangrollin.ai.client.AiResponseClient;
@@ -189,6 +196,8 @@ import io.wangrollin.ai.client.AiProvider;
 import io.wangrollin.ai.client.RetryPolicy;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.error.AiCallCancelledException;
+import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.chat.ChatDelta;
 import io.wangrollin.ai.chat.ChatMessage;
 import io.wangrollin.ai.chat.ChatRequest;
@@ -527,6 +536,40 @@ When enabled, retryable responses honor a standard `Retry-After` header up to th
 delay deterministic and `1.0` enables full jitter); provider-directed delays are not jittered.
 Retry scheduling is exposed through the safe `AiEventListener` lifecycle without including raw
 headers or response bodies.
+
+## Call Cancellation and Total Timeouts
+
+The client-level `timeout` limits each individual HTTP attempt. Use `AiCallOptions.totalTimeout(...)`
+when one business operation needs a smaller end-to-end budget across request preparation, every
+retry and retry delay, response parsing, and lazy stream consumption. Add an application-owned
+`AiCancellationToken` when request disconnects, job shutdown, or another local signal should stop
+the same work immediately.
+
+```java
+AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
+AiCallOptions options = AiCallOptions.builder()
+    .totalTimeout(Duration.ofSeconds(45))
+    .cancellationToken(cancellation.token())
+    .build();
+
+// The HTTP or job adapter that owns the work may call cancellation.cancel().
+try (ChatStream stream = client.stream(ChatRequest.builder()
+    .message(ChatMessage.user("Write a concise deployment checklist"))
+    .build(), options)) {
+    for (ChatDelta delta : stream) {
+        System.out.print(delta.text());
+    }
+} catch (AiCallCancelledException | AiDeadlineExceededException stopped) {
+    System.err.println(stopped.getMessage());
+}
+```
+
+Cancellation is thread-safe and idempotent. It cancels an in-flight HTTP future, wakes retry waits,
+and closes a returned stream body. A normal `ChatStream.close()` or `ResponseStream.close()` remains
+a successful caller-controlled early stop. Existing methods without `AiCallOptions` retain their
+previous behavior, and call controls are local rather than Spring Boot configuration or provider
+payload fields. Existing third-party interface implementations remain compatible; their default
+overloads reject non-empty controls until the implementation explicitly supports them.
 
 ## Responses API
 
@@ -867,6 +910,10 @@ fake.verifyComplete();
 
 `FakeAiClient` can also be configured with failures through `chatFailure(...)`, `streamFailure(...)`, `streamMalformedEvent(...)`, `responseFailure(...)`, `responseStreamFailure(...)`, and `responseStreamMalformedEvent(...)`, which is useful for testing retry wrappers, fallback behavior, and stream-consumption error handling in application code without calling a real provider.
 
+The fake implements the `AiCallOptions` overloads and rejects an already-cancelled call before it
+records the request or consumes its configured outcome. Fake outcomes resolve immediately, so the
+fake does not add artificial sleeps to simulate a mid-call deadline.
+
 Every result and failure method has a request-assertion overload that accepts a standard Java
 `Consumer`. Tests can use JUnit, AssertJ, or their existing assertion library inside that callback.
 The optional `verifyComplete()` call fails with the remaining outcome counts when an expected Chat,
@@ -888,6 +935,7 @@ Small, compilable examples live in `core/src/examples/java/io/wangrollin/ai/exam
 
 - `BasicChatExample` sends a synchronous chat request.
 - `StreamingChatExample` consumes incremental streaming deltas.
+- `CallControlExample` applies cancellation and an end-to-end timeout to a stream.
 - `ResponsesExample` sends text, structured-output, image-input, and streaming Responses API requests.
 - `ToolCallingExample` shows provider tool-call plumbing while application code executes the tool.
 - `MetricsListenerExample` collects safe request metrics from lifecycle events.

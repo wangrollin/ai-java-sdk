@@ -431,3 +431,33 @@ Implications:
   and OpenTelemetry; example modules remain source-only verification modules.
 - The release commit is tagged exactly as `v0.3.0`, and subsequent work uses `0.4.0-SNAPSHOT`.
 - Live-provider compatibility probes remain optional and are not a release gate.
+
+## 2026-08-01 - Keep Cancellation and Deadlines in Per-Call Execution Options
+
+Decision: Add cancellation and an end-to-end timeout through provider-neutral `AiCallOptions`
+overloads. Keep the client-level timeout as a per-HTTP-attempt limit, and do not place local
+execution controls in provider request objects or Spring Boot global configuration.
+
+Context:
+
+- One synchronous SDK invocation can span request preparation, several HTTP attempts, provider
+  retry delays, parsing, and a lazily consumed response stream.
+- Interrupting a shared worker thread is too broad for application request-disconnect and job-stop
+  signals, while relying only on `HttpRequest.timeout` gives each retry a fresh budget and does not
+  bound stream consumption.
+- Chat, Responses, and Embeddings already share one transport path, so a common call lifetime can
+  enforce the same behavior without leaking provider-specific fields.
+
+Implications:
+
+- `AiCancellationTokenSource` owns idempotent cancellation and passes a read-only token to one or
+  more calls; `AiCallCancelledException` and `AiDeadlineExceededException` remain distinguishable
+  under the existing `AiException` base type.
+- The HTTP executor uses cancellable futures, retry waits observe the same lifetime, and stream
+  response bodies remain registered until completion or explicit close.
+- Existing interface methods remain source- and binary-compatible. Third-party implementations use
+  default overloads that reject non-empty controls until the implementation can honor them.
+- Fake outcomes stay immediate and deterministic: pre-cancelled calls do not consume an outcome,
+  while the fake does not manufacture latency for total-timeout tests.
+- At the user's explicit request, this iteration remains in `Unreleased` on the existing `0.3.0`
+  coordinates and does not create a version change, tag, or GitHub Release.

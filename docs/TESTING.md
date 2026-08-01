@@ -124,6 +124,31 @@ Use `chatFailure(...)` and `responseFailure(...)` for synchronous calls. Use `st
 `responseStreamFailure(...)` when the application must handle a failure before a response stream is
 returned.
 
+## Verify Cancellation Propagation
+
+`FakeAiClient` implements the `AiCallOptions` overloads. An already-cancelled token fails before the
+fake records a request or consumes an outcome, which lets an application test that cancellation is
+forwarded through its service boundary without adding timing-dependent sleeps.
+
+```java
+FakeAiClient fake = FakeAiClient.builder()
+    .chatResponse("unused until an active call")
+    .build();
+AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
+cancellation.cancel();
+AiCallOptions options = AiCallOptions.builder()
+    .cancellationToken(cancellation.token())
+    .build();
+
+assertThrows(AiCallCancelledException.class, () -> fake.chat(request, options));
+assertTrue(fake.requests().isEmpty());
+assertThrows(AssertionError.class, fake::verifyComplete);
+```
+
+Fake outcomes are deliberately immediate, so a positive `totalTimeout` does not manufacture a fake
+delay or consume scheduler time. Use application-owned synchronization or the SDK transport tests
+when behavior during an in-flight cancellation or blocked stream read must be exercised.
+
 ## Test Stream Consumption Failures
 
 Opening a stream and consuming it are separate failure points. Malformed-event outcomes return a

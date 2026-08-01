@@ -1,0 +1,98 @@
+package io.wangrollin.ai.internal.control;
+
+import io.wangrollin.ai.error.AiException;
+
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Response body that closes its delegate when a call is cancelled or expires.
+ *
+ * <p>The wrapper translates the resulting I/O wake-up back to the stable SDK
+ * cancellation exception and owns the call control until the stream is closed.
+ */
+public final class AiControlledInputStream extends FilterInputStream {
+    private final AiCallControl control;
+    private final String requestDescription;
+    private final AiCallControl.Registration terminationRegistration;
+    private final AtomicBoolean closed = new AtomicBoolean();
+
+    /**
+     * Wraps a streaming response body and transfers call lifetime ownership to it.
+     *
+     * @param inputStream provider response body
+     * @param control active call control
+     * @param requestDescription capitalized operation description
+     */
+    public AiControlledInputStream(
+            InputStream inputStream,
+            AiCallControl control,
+            String requestDescription) {
+        super(Objects.requireNonNull(inputStream, "inputStream must not be null"));
+        this.control = Objects.requireNonNull(control, "control must not be null");
+        this.requestDescription = Objects.requireNonNull(
+                requestDescription,
+                "requestDescription must not be null");
+        this.terminationRegistration = control.onTermination(this::closeAfterTermination);
+    }
+
+    @Override
+    public int read() throws IOException {
+        control.throwIfStopped(requestDescription);
+        try {
+            int value = super.read();
+            // Some InputStream implementations wake a close-blocked read with
+            // EOF instead of IOException. Recheck after every read so that
+            // cancellation remains distinguishable from normal completion.
+            control.throwIfStopped(requestDescription);
+            return value;
+        } catch (IOException failure) {
+            throwIfStopped(failure);
+            throw failure;
+        }
+    }
+
+    @Override
+    public int read(byte[] bytes, int offset, int length) throws IOException {
+        control.throwIfStopped(requestDescription);
+        try {
+            int count = super.read(bytes, offset, length);
+            control.throwIfStopped(requestDescription);
+            return count;
+        } catch (IOException failure) {
+            throwIfStopped(failure);
+            throw failure;
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        // Disarm cancellation before closing the body so an explicit caller
+        // close remains a normal stream termination even at a deadline race.
+        terminationRegistration.close();
+        control.close();
+        super.close();
+    }
+
+    private void closeAfterTermination() {
+        try {
+            in.close();
+        } catch (IOException ignored) {
+            // The next read reports the cancellation/deadline exception. A
+            // close failure must not hide the signal that initiated cleanup.
+        }
+    }
+
+    private void throwIfStopped(IOException cause) {
+        AiException failure = control.failure(requestDescription, cause);
+        if (failure != null) {
+            throw failure;
+        }
+    }
+}

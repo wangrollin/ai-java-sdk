@@ -4,12 +4,14 @@ import io.wangrollin.ai.chat.ChatDelta;
 import io.wangrollin.ai.chat.ChatRequest;
 import io.wangrollin.ai.chat.ChatResponse;
 import io.wangrollin.ai.chat.ChatStream;
+import io.wangrollin.ai.client.AiCallOptions;
 import io.wangrollin.ai.client.AiChatClient;
 import io.wangrollin.ai.client.AiEmbeddingClient;
 import io.wangrollin.ai.client.AiResponseClient;
 import io.wangrollin.ai.embedding.Embedding;
 import io.wangrollin.ai.embedding.EmbeddingRequest;
 import io.wangrollin.ai.embedding.EmbeddingResult;
+import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.internal.openai.OpenAiChatCodec;
 import io.wangrollin.ai.internal.openai.OpenAiResponseCodec;
@@ -67,6 +69,12 @@ public final class FakeAiClient implements AiChatClient, AiResponseClient, AiEmb
 
     @Override
     public ChatResponse chat(ChatRequest request) {
+        return chat(request, AiCallOptions.none());
+    }
+
+    @Override
+    public ChatResponse chat(ChatRequest request, AiCallOptions options) {
+        requireActive(options, "Chat request");
         ChatRequest recordedRequest = Objects.requireNonNull(request, "request must not be null");
         requests.add(recordedRequest);
         Outcome<ChatRequest, ChatResponse> outcome = chatOutcomes.poll();
@@ -79,6 +87,12 @@ public final class FakeAiClient implements AiChatClient, AiResponseClient, AiEmb
 
     @Override
     public ChatStream stream(ChatRequest request) {
+        return stream(request, AiCallOptions.none());
+    }
+
+    @Override
+    public ChatStream stream(ChatRequest request, AiCallOptions options) {
+        requireActive(options, "Streaming chat request");
         ChatRequest recordedRequest = Objects.requireNonNull(request, "request must not be null");
         requests.add(recordedRequest);
         Outcome<ChatRequest, ChatStreamResponse> outcome = streamOutcomes.poll();
@@ -91,6 +105,12 @@ public final class FakeAiClient implements AiChatClient, AiResponseClient, AiEmb
 
     @Override
     public ResponseResult respond(ResponseRequest request) {
+        return respond(request, AiCallOptions.none());
+    }
+
+    @Override
+    public ResponseResult respond(ResponseRequest request, AiCallOptions options) {
+        requireActive(options, "Response request");
         ResponseRequest recordedRequest = Objects.requireNonNull(request, "request must not be null");
         responseRequests.add(recordedRequest);
         Outcome<ResponseRequest, ResponseResult> outcome = responseOutcomes.poll();
@@ -103,6 +123,12 @@ public final class FakeAiClient implements AiChatClient, AiResponseClient, AiEmb
 
     @Override
     public ResponseStream streamResponse(ResponseRequest request) {
+        return streamResponse(request, AiCallOptions.none());
+    }
+
+    @Override
+    public ResponseStream streamResponse(ResponseRequest request, AiCallOptions options) {
+        requireActive(options, "Streaming response request");
         ResponseRequest recordedRequest = Objects.requireNonNull(request, "request must not be null");
         responseRequests.add(recordedRequest);
         Outcome<ResponseRequest, ResponseStreamResponse> outcome = responseStreamOutcomes.poll();
@@ -115,6 +141,12 @@ public final class FakeAiClient implements AiChatClient, AiResponseClient, AiEmb
 
     @Override
     public EmbeddingResult embed(EmbeddingRequest request) {
+        return embed(request, AiCallOptions.none());
+    }
+
+    @Override
+    public EmbeddingResult embed(EmbeddingRequest request, AiCallOptions options) {
+        requireActive(options, "Embedding request");
         EmbeddingRequest recordedRequest = Objects.requireNonNull(request, "request must not be null");
         embeddingRequests.add(recordedRequest);
         Outcome<EmbeddingRequest, EmbeddingResult> outcome = embeddingOutcomes.poll();
@@ -224,6 +256,15 @@ public final class FakeAiClient implements AiChatClient, AiResponseClient, AiEmb
     private static void addRemaining(List<String> remaining, String operation, int count) {
         if (count > 0) {
             remaining.add(operation + "=" + count);
+        }
+    }
+
+    private static void requireActive(AiCallOptions options, String requestDescription) {
+        AiCallOptions required = Objects.requireNonNull(options, "options must not be null");
+        if (required.cancellationToken().isCancellationRequested()) {
+            // Fake outcomes resolve immediately, so only a cancellation already
+            // visible at invocation time can stop them deterministically.
+            throw new AiCallCancelledException(requestDescription + " was cancelled");
         }
     }
 

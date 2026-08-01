@@ -8,6 +8,9 @@ import io.wangrollin.ai.chat.ChatResponseFormat;
 import io.wangrollin.ai.chat.ChatStream;
 import io.wangrollin.ai.chat.ChatTool;
 import io.wangrollin.ai.chat.ChatToolCall;
+import io.wangrollin.ai.client.AiCallOptions;
+import io.wangrollin.ai.client.AiCancellationTokenSource;
+import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.embedding.Embedding;
 import io.wangrollin.ai.embedding.EmbeddingRequest;
@@ -29,6 +32,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class FakeAiClientTest {
+    @Test
+    void preCancelledCallDoesNotRecordRequestOrConsumeOutcome() {
+        FakeAiClient client = FakeAiClient.builder().chatResponse("available").build();
+        AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
+        cancellation.cancel();
+        AiCallOptions options = AiCallOptions.builder()
+                .cancellationToken(cancellation.token())
+                .build();
+
+        assertThrows(AiCallCancelledException.class, () ->
+                client.chat(chatRequest("cancelled"), options));
+        assertEquals(List.of(), client.requests());
+        assertThrows(AssertionError.class, client::verifyComplete);
+
+        assertEquals("available", client.chat(chatRequest("active")).text());
+        assertDoesNotThrow(client::verifyComplete);
+    }
+
     @Test
     void runsStrictRequestAssertionsForEveryOperationKind() {
         FakeAiClient client = FakeAiClient.builder()

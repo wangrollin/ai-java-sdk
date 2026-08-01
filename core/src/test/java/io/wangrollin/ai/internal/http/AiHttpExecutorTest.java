@@ -1,10 +1,14 @@
 package io.wangrollin.ai.internal.http;
 
+import io.wangrollin.ai.client.AiCallOptions;
+import io.wangrollin.ai.client.AiCancellationTokenSource;
 import io.wangrollin.ai.client.RetryPolicy;
 import io.wangrollin.ai.diagnostic.AiPayloadDiagnosticsListener;
 import io.wangrollin.ai.diagnostic.AiPayloadFailureEvent;
 import io.wangrollin.ai.diagnostic.AiPayloadRequestEvent;
 import io.wangrollin.ai.diagnostic.AiRedactionPolicy;
+import io.wangrollin.ai.error.AiCallCancelledException;
+import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
@@ -12,6 +16,7 @@ import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
 import io.wangrollin.ai.event.AiRetryEvent;
 import io.wangrollin.ai.event.RetryDelaySource;
+import io.wangrollin.ai.internal.control.AiCallControl;
 import org.junit.jupiter.api.Test;
 
 import javax.net.ssl.SSLContext;
@@ -38,7 +43,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -222,6 +233,166 @@ class AiHttpExecutorTest {
         }
     }
 
+    @Test
+    void rejectsPreCancelledCallBeforeStartingHttpAttempt() {
+        PendingHttpClient httpClient = new PendingHttpClient();
+        AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
+        cancellation.cancel();
+        AiCallOptions options = AiCallOptions.builder()
+                .cancellationToken(cancellation.token())
+                .build();
+        RecordingAiEventListener events = new RecordingAiEventListener();
+        AiHttpExecutor executor = executor(
+                httpClient,
+                events,
+                new RecordingPayloadDiagnosticsListener(),
+                RetryPolicy.none());
+
+        try (AiCallControl control = AiCallControl.start(options)) {
+            assertThrows(AiCallCancelledException.class, () ->
+                    executor.send(spec(), HttpResponse.BodyHandlers.ofString(), control));
+        }
+
+        assertEquals(0, httpClient.attempts());
+        assertTrue(events.started.isEmpty());
+    }
+
+    @Test
+    void cancelsInFlightHttpFutureAndEmitsSafeFailure() throws Exception {
+        PendingHttpClient httpClient = new PendingHttpClient();
+        AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
+        RecordingAiEventListener events = new RecordingAiEventListener();
+        AiHttpExecutor executor = executor(
+                httpClient,
+                events,
+                new RecordingPayloadDiagnosticsListener(),
+                RetryPolicy.none());
+        AiCallOptions options = AiCallOptions.builder()
+                .cancellationToken(cancellation.token())
+                .build();
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+
+        try (AiCallControl control = AiCallControl.start(options)) {
+            Future<AiHttpResult<String>> result = worker.submit(() ->
+                    executor.send(spec(), HttpResponse.BodyHandlers.ofString(), control));
+            assertTrue(httpClient.awaitStarted());
+
+            assertTrue(cancellation.cancel());
+            ExecutionException failure = assertThrows(ExecutionException.class, result::get);
+
+            assertTrue(failure.getCause() instanceof AiCallCancelledException);
+            assertTrue(httpClient.future().isCancelled());
+            assertEquals(AiCallCancelledException.class.getName(), events.failed.get(0).exceptionType());
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test
+    void totalTimeoutCancelsInFlightHttpFuture() {
+        PendingHttpClient httpClient = new PendingHttpClient();
+        RecordingAiEventListener events = new RecordingAiEventListener();
+        AiHttpExecutor executor = executor(
+                httpClient,
+                events,
+                new RecordingPayloadDiagnosticsListener(),
+                RetryPolicy.none());
+        AiCallOptions options = AiCallOptions.builder()
+                .totalTimeout(Duration.ofMillis(100))
+                .build();
+
+        try (AiCallControl control = AiCallControl.start(options)) {
+            assertThrows(AiDeadlineExceededException.class, () ->
+                    executor.send(spec(), HttpResponse.BodyHandlers.ofString(), control));
+        }
+
+        assertTrue(httpClient.future().isCancelled());
+        assertEquals(AiDeadlineExceededException.class.getName(), events.failed.get(0).exceptionType());
+    }
+
+    @Test
+    void closesCompletedStreamingBodyWhenCancellationWinsBeforeAttemptReturns() {
+        AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
+        CloseTrackingInputStream body = new CloseTrackingInputStream("stream body");
+        AiHttpExecutor executor = executor(
+                new CancellingCompletedHttpClient(new SimpleResponse<>(200, body), cancellation),
+                new RecordingAiEventListener(),
+                new RecordingPayloadDiagnosticsListener(),
+                RetryPolicy.none());
+        AiCallOptions options = AiCallOptions.builder()
+                .cancellationToken(cancellation.token())
+                .build();
+
+        try (AiCallControl control = AiCallControl.start(options)) {
+            assertThrows(AiCallCancelledException.class, () ->
+                    executor.send(spec(), HttpResponse.BodyHandlers.ofInputStream(), control));
+        }
+
+        assertTrue(body.closed());
+    }
+
+    @Test
+    void totalTimeoutStopsRetryWaitBeforeAnotherAttempt() {
+        SequencedHttpClient httpClient = new SequencedHttpClient(
+                new SimpleResponse<>(503, "{}"),
+                new SimpleResponse<>(200, "{}"));
+        AiHttpExecutor executor = executor(
+                httpClient,
+                new RecordingAiEventListener(),
+                new RecordingPayloadDiagnosticsListener(),
+                RetryPolicy.builder()
+                        .maxAttempts(2)
+                        .initialDelay(Duration.ofSeconds(5))
+                        .maxDelay(Duration.ofSeconds(5))
+                        .build());
+        AiCallOptions options = AiCallOptions.builder()
+                .totalTimeout(Duration.ofMillis(100))
+                .build();
+
+        try (AiCallControl control = AiCallControl.start(options)) {
+            assertThrows(AiDeadlineExceededException.class, () ->
+                    executor.send(spec(), HttpResponse.BodyHandlers.ofString(), control));
+        }
+
+        assertEquals(1, httpClient.attempts());
+    }
+
+    @Test
+    void cancellationWakesRetryWaitBeforeAnotherAttempt() throws Exception {
+        SequencedHttpClient httpClient = new SequencedHttpClient(
+                new SimpleResponse<>(503, "{}"),
+                new SimpleResponse<>(200, "{}"));
+        RecordingAiEventListener events = new RecordingAiEventListener();
+        AiHttpExecutor executor = executor(
+                httpClient,
+                events,
+                new RecordingPayloadDiagnosticsListener(),
+                RetryPolicy.builder()
+                        .maxAttempts(2)
+                        .initialDelay(Duration.ofSeconds(5))
+                        .maxDelay(Duration.ofSeconds(5))
+                        .build());
+        AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
+        AiCallOptions options = AiCallOptions.builder()
+                .cancellationToken(cancellation.token())
+                .build();
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+
+        try (AiCallControl control = AiCallControl.start(options)) {
+            Future<AiHttpResult<String>> result = worker.submit(() ->
+                    executor.send(spec(), HttpResponse.BodyHandlers.ofString(), control));
+            assertTrue(events.awaitRetryScheduled());
+
+            cancellation.cancel();
+            ExecutionException failure = assertThrows(ExecutionException.class, result::get);
+
+            assertTrue(failure.getCause() instanceof AiCallCancelledException);
+            assertEquals(1, httpClient.attempts());
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
     private static AiHttpExecutor executor(
             HttpClient httpClient,
             AiEventListener eventListener,
@@ -290,6 +461,7 @@ class AiHttpExecutorTest {
         private final List<AiFailureEvent> failed = new ArrayList<>();
         private final List<AiRetryEvent> retries = new ArrayList<>();
         private final List<String> order = new ArrayList<>();
+        private final CountDownLatch retryScheduled = new CountDownLatch(1);
 
         @Override
         public void requestStarted(AiRequestEvent event) {
@@ -312,6 +484,11 @@ class AiHttpExecutorTest {
         public void requestRetryScheduled(AiRetryEvent event) {
             retries.add(event);
             order.add("retry:" + event.nextAttempt());
+            retryScheduled.countDown();
+        }
+
+        private boolean awaitRetryScheduled() throws InterruptedException {
+            return retryScheduled.await(2, TimeUnit.SECONDS);
         }
     }
 
@@ -343,6 +520,87 @@ class AiHttpExecutorTest {
         public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler) {
             return (HttpResponse<T>) responses.get(index++);
         }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> CompletableFuture<HttpResponse<T>> sendAsync(
+                HttpRequest request,
+                HttpResponse.BodyHandler<T> responseBodyHandler) {
+            return CompletableFuture.completedFuture((HttpResponse<T>) responses.get(index++));
+        }
+
+        private int attempts() {
+            return index;
+        }
+    }
+
+    private static final class PendingHttpClient extends BaseHttpClient {
+        private final CompletableFuture<HttpResponse<String>> response = new CompletableFuture<>();
+        private final CountDownLatch started = new CountDownLatch(1);
+        private int attempts;
+
+        @Override
+        public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> CompletableFuture<HttpResponse<T>> sendAsync(
+                HttpRequest request,
+                HttpResponse.BodyHandler<T> responseBodyHandler) {
+            attempts++;
+            started.countDown();
+            return (CompletableFuture<HttpResponse<T>>) (CompletableFuture<?>) response;
+        }
+
+        private boolean awaitStarted() throws InterruptedException {
+            return started.await(2, TimeUnit.SECONDS);
+        }
+
+        private int attempts() {
+            return attempts;
+        }
+
+        private CompletableFuture<HttpResponse<String>> future() {
+            return response;
+        }
+    }
+
+    private static final class CancellingCompletedHttpClient extends BaseHttpClient {
+        private final HttpResponse<?> response;
+        private final AiCancellationTokenSource cancellation;
+
+        private CancellingCompletedHttpClient(
+                HttpResponse<?> response,
+                AiCancellationTokenSource cancellation) {
+            this.response = response;
+            this.cancellation = cancellation;
+        }
+
+        @Override
+        public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> CompletableFuture<HttpResponse<T>> sendAsync(
+                HttpRequest request,
+                HttpResponse.BodyHandler<T> responseBodyHandler) {
+            CompletableFuture<HttpResponse<T>> completed = new CompletableFuture<>() {
+                @Override
+                public HttpResponse<T> get() throws InterruptedException, ExecutionException {
+                    HttpResponse<T> value = super.get();
+                    // Deterministically place cancellation after future
+                    // completion but before sendAttempt can return the body.
+                    cancellation.cancel();
+                    return value;
+                }
+            };
+            completed.complete((HttpResponse<T>) response);
+            return completed;
+        }
     }
 
     private static final class FailingHttpClient extends BaseHttpClient {
@@ -356,6 +614,13 @@ class AiHttpExecutorTest {
         public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler)
                 throws IOException {
             throw failure;
+        }
+
+        @Override
+        public <T> CompletableFuture<HttpResponse<T>> sendAsync(
+                HttpRequest request,
+                HttpResponse.BodyHandler<T> responseBodyHandler) {
+            return CompletableFuture.failedFuture(failure);
         }
     }
 

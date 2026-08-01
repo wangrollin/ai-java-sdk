@@ -15,41 +15,29 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M4 - v0.3.0 Embeddings, RAG, and Async Adoption
+Name: M5 - Per-Call Cancellation and Deadlines
 
-Status: completed (2026-07-31)
+Status: completed (2026-08-01)
 
 Goal:
 
-- Add a typed, batch-oriented Embeddings API for OpenAI-compatible providers.
-- Prove Java backend RAG workflows with both in-memory and application-owned pgvector persistence,
-  without introducing a reusable vector-store framework.
-- Prove asynchronous Spring backend adoption with an application-owned queue boundary, bounded
-  local state, safe polling responses, and deterministic tests.
-- Support Spring applications that need separate provider accounts or endpoints through explicit,
-  fully independent named clients without changing the existing default-client contract.
-- Preserve safe observability, deterministic testing, provider boundaries, and the Java 17 baseline.
+- Add explicit, provider-neutral cancellation to each Chat, Responses, and Embeddings operation.
+- Bound a complete logical call across HTTP attempts, retry waits, response parsing, and lazy stream
+  consumption without changing the existing per-attempt timeout.
+- Preserve existing client signatures, safe telemetry, deterministic testing, and Java 17 support.
 
 Completion criteria:
 
-- `AiEmbeddingClient` supports batch input, model overrides, optional dimensions, ordered vectors,
-  usage metadata, retry/error behavior, and redacted diagnostics.
-- Retry handling supports standard `Retry-After` hints with a separate 60-second default cap,
-  opt-in proportional jitter, and safe scheduling events consumed by all telemetry modules.
-- Spring Boot, `FakeAiClient`, compatibility probes, and lifecycle telemetry support Embeddings.
-- A compiled Spring Boot example demonstrates synthetic corpus indexing, cosine retrieval, grounded
-  generation, and deterministic fake-client tests.
-- A separate pgvector example demonstrates durable upserts, cosine HNSW retrieval, and optional
-  Testcontainers verification without expanding the SDK public API.
-- The Spring Boot starter provides an optional, read-only Actuator endpoint for safe local SDK
-  configuration visibility without probing provider availability.
-- The support-ticket example demonstrates synchronous and asynchronous HTTP boundaries without
-  adding broker or job-storage abstractions to the SDK.
-- The starter exposes an immutable named-client registry, safe Actuator summaries, and a compiled
-  dual-client RAG wiring example without automatic routing or configuration inheritance.
-- `FakeAiClient` supports optional call-time request assertions and explicit verification that all
-  configured interactions were consumed, without depending on a test framework.
-- The full reactor remains green on the `0.3.0-SNAPSHOT` line before release preparation.
+- `AiCallOptions` carries an optional positive total timeout and application-owned cancellation token.
+- Cancellation and deadline expiry cancel in-flight HTTP futures, wake retry waits, prevent further
+  attempts, and expose distinct `AiException` subtypes.
+- Chat and Responses streams close blocked response bodies, remain controlled until completion or
+  close, and emit at most one metadata-safe cancellation/deadline failure.
+- Existing methods without call options and ordinary early stream close retain their prior behavior.
+- `FakeAiClient` rejects pre-cancelled calls without recording requests or consuming outcomes, and
+  focused concurrency, transport, telemetry, and stream tests remain deterministic.
+- The default and Spring Boot 3.5 full-reactor verification paths pass without changing repository
+  versions or preparing a Release.
 
 ## M2 Audit Result
 
@@ -61,6 +49,11 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-01: Added call-level `AiCallOptions`, thread-safe cancellation tokens, distinct cancellation
+  and deadline exceptions, cancellable HTTP futures, control-aware retry waits, and full-lifetime
+  streaming cleanup across Chat, Responses, and Embeddings. Existing methods remain compatible,
+  `FakeAiClient` supports deterministic pre-cancellation checks, and no version or Release work was
+  performed.
 - 2026-07-31: Prepared the stable `v0.3.0` release after completing the M4 Embeddings, RAG,
   retry-control, Actuator, asynchronous workflow, named-client, and strict testing work. Stable
   coordinates and release documentation are aligned for deterministic GitHub Release publication.
@@ -154,6 +147,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 - Provider-specific features can leak into the public API if extension work is not kept behind clear adapter boundaries.
 - Observability can become unsafe if future events include prompts, outputs, raw bodies, API keys, or tool arguments by default.
 - Streaming behavior is easy to regress because failures often happen in timeout, interrupted network, partial output, and resource cleanup paths.
+- Call cancellation is cooperative at the SDK boundary; application-owned work performed before or
+  after the client invocation still needs its own cancellation policy.
 - Documentation can drift from implementation unless examples and verification commands remain part of normal Maven checks.
 - JUnit snippets in the testing guide are documentation rather than compiled test sources; the
   framework-neutral example and focused `FakeAiClientTest` coverage must remain aligned with them.
@@ -176,10 +171,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Next Candidates
 
-1. Start the next snapshot line with explicit per-call cancellation and total-deadline controls
-   across synchronous, retrying, and streaming operations.
-2. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
-3. Collect application feedback before promoting the example-owned pgvector seam into any reusable
+1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
+2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
 
 ## Long-Term Goal Review

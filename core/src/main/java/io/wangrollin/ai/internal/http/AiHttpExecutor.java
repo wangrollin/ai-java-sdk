@@ -1,12 +1,15 @@
 package io.wangrollin.ai.internal.http;
 
 import io.wangrollin.ai.chat.ChatUsage;
+import io.wangrollin.ai.client.AiCallOptions;
 import io.wangrollin.ai.client.RetryPolicy;
 import io.wangrollin.ai.diagnostic.AiPayloadDiagnosticsListener;
 import io.wangrollin.ai.diagnostic.AiPayloadFailureEvent;
 import io.wangrollin.ai.diagnostic.AiPayloadRequestEvent;
 import io.wangrollin.ai.diagnostic.AiPayloadResponseEvent;
 import io.wangrollin.ai.diagnostic.AiRedactionPolicy;
+import io.wangrollin.ai.error.AiCallCancelledException;
+import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
@@ -14,6 +17,7 @@ import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
 import io.wangrollin.ai.event.AiRetryEvent;
 import io.wangrollin.ai.event.RetryDelaySource;
+import io.wangrollin.ai.internal.control.AiCallControl;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -29,6 +33,8 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.DoubleSupplier;
 
@@ -66,7 +72,7 @@ public final class AiHttpExecutor {
                 baseUri,
                 Clock.systemUTC(),
                 () -> ThreadLocalRandom.current().nextDouble(),
-                delay -> Thread.sleep(delay.toMillis()));
+                null);
     }
 
     AiHttpExecutor(
@@ -89,18 +95,43 @@ public final class AiHttpExecutor {
         this.baseUri = Objects.requireNonNull(baseUri, "baseUri must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.random = Objects.requireNonNull(random, "random must not be null");
-        this.sleeper = Objects.requireNonNull(sleeper, "sleeper must not be null");
+        // A null test seam selects the production control-aware wait. Focused
+        // retry tests inject a recorder to avoid real backoff delays.
+        this.sleeper = sleeper;
     }
 
     public <T> AiHttpResult<T> send(AiHttpRequestSpec spec, HttpResponse.BodyHandler<T> bodyHandler) {
+        try (AiCallControl control = AiCallControl.start(AiCallOptions.none())) {
+            return send(spec, bodyHandler, control);
+        }
+    }
+
+    /**
+     * Sends an HTTP operation while sharing its call-level lifetime with retry
+     * and streaming layers.
+     *
+     * @param spec safe request metadata and HTTP request
+     * @param bodyHandler response body handler
+     * @param control active call control
+     * @param <T> response body type
+     * @return response, attempt, and final-attempt duration
+     */
+    public <T> AiHttpResult<T> send(
+            AiHttpRequestSpec spec,
+            HttpResponse.BodyHandler<T> bodyHandler,
+            AiCallControl control) {
         Objects.requireNonNull(spec, "spec must not be null");
         Objects.requireNonNull(bodyHandler, "bodyHandler must not be null");
+        Objects.requireNonNull(control, "control must not be null");
+        String requestDescription = capitalize(spec.requestDescription());
+        control.throwIfStopped(requestDescription);
         emitPayloadRequest(spec.operation(), spec.model(), spec.path(), spec.stream(), spec.payloadBody());
         for (int attempt = 1; attempt <= retryPolicy.maxAttempts(); attempt++) {
+            control.throwIfStopped(requestDescription);
             emitStarted(spec.operation(), spec.model(), spec.path(), spec.stream(), attempt);
             long startNanos = System.nanoTime();
             try {
-                HttpResponse<T> response = httpClient.send(spec.request(), bodyHandler);
+                HttpResponse<T> response = sendAttempt(spec, bodyHandler, control, requestDescription);
                 Duration duration = elapsedSince(startNanos);
                 if (!shouldRetryResponse(response.statusCode(), attempt)) {
                     return new AiHttpResult<>(response, attempt, duration);
@@ -111,7 +142,9 @@ public final class AiHttpExecutor {
                         spec.path(),
                         spec.stream(),
                         response.statusCode(),
-                        response.body());
+                        response.body(),
+                        control,
+                        requestDescription);
                 emitFailure(
                         spec.operation(),
                         spec.model(),
@@ -124,7 +157,11 @@ public final class AiHttpExecutor {
                 closeRetriedBody(response.body());
                 RetrySchedule schedule = retrySchedule(response.headers(), attempt + 1);
                 emitRetryScheduled(spec, attempt, response.statusCode(), schedule);
-                sleepBeforeRetry(schedule.delay(), spec.requestDescription());
+                sleepBeforeRetry(schedule.delay(), requestDescription, control);
+            } catch (AiCallCancelledException | AiDeadlineExceededException e) {
+                Duration duration = elapsedSince(startNanos);
+                emitFailure(spec.operation(), spec.model(), spec.path(), spec.stream(), attempt, null, duration, e);
+                throw e;
             } catch (IOException e) {
                 Duration duration = elapsedSince(startNanos);
                 AiException exception = new AiException("Failed to send " + spec.requestDescription(), e);
@@ -134,16 +171,74 @@ public final class AiHttpExecutor {
                 }
                 RetrySchedule schedule = localRetrySchedule(attempt + 1);
                 emitRetryScheduled(spec, attempt, null, schedule);
-                sleepBeforeRetry(schedule.delay(), spec.requestDescription());
+                try {
+                    sleepBeforeRetry(schedule.delay(), requestDescription, control);
+                } catch (AiCallCancelledException | AiDeadlineExceededException stopped) {
+                    emitFailure(
+                            spec.operation(),
+                            spec.model(),
+                            spec.path(),
+                            spec.stream(),
+                            attempt,
+                            null,
+                            elapsedSince(startNanos),
+                            stopped);
+                    throw stopped;
+                }
             } catch (InterruptedException e) {
                 Duration duration = elapsedSince(startNanos);
                 Thread.currentThread().interrupt();
-                AiException exception = new AiException(capitalize(spec.requestDescription()) + " was interrupted", e);
+                AiException exception = new AiException(requestDescription + " was interrupted", e);
                 emitFailure(spec.operation(), spec.model(), spec.path(), spec.stream(), attempt, null, duration, exception);
                 throw exception;
             }
         }
         throw new AiException("Failed to send " + spec.requestDescription());
+    }
+
+    private <T> HttpResponse<T> sendAttempt(
+            AiHttpRequestSpec spec,
+            HttpResponse.BodyHandler<T> bodyHandler,
+            AiCallControl control,
+            String requestDescription) throws IOException, InterruptedException {
+        var future = httpClient.sendAsync(spec.request(), bodyHandler);
+        try (AiCallControl.Registration ignored = control.onTermination(() -> future.cancel(true))) {
+            try {
+                HttpResponse<T> response = future.get();
+                try {
+                    control.throwIfStopped(requestDescription);
+                } catch (AiCallCancelledException | AiDeadlineExceededException stopped) {
+                    // A streaming future can complete with an InputStream just
+                    // before cancellation wins. Cancelling an already-complete
+                    // future cannot release that body, so close it here before
+                    // the response reference leaves this stack frame.
+                    closeBodyQuietly(response.body());
+                    throw stopped;
+                }
+                return response;
+            } catch (CancellationException e) {
+                AiException stopped = control.failure(requestDescription, e);
+                if (stopped != null) {
+                    throw stopped;
+                }
+                throw new IOException("HTTP request future was cancelled", e);
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof IOException ioException) {
+                    throw ioException;
+                }
+                if (cause instanceof InterruptedException interruptedException) {
+                    throw interruptedException;
+                }
+                throw new IOException("HTTP request failed", cause);
+            } catch (InterruptedException e) {
+                // HttpClient.send() stops its exchange when the waiting thread
+                // is interrupted. Preserve that resource behavior after moving
+                // to sendAsync() for cooperative call cancellation.
+                future.cancel(true);
+                throw e;
+            }
+        }
     }
 
     public void emitSuccess(
@@ -254,12 +349,24 @@ public final class AiHttpExecutor {
             String path,
             boolean stream,
             int statusCode,
-            Object body) {
+            Object body,
+            AiCallControl control,
+            String requestDescription) {
         if (!payloadDiagnosticsEnabled()) {
             return;
         }
         if (body instanceof InputStream inputStream) {
-            emitPayloadFailure(operation, model, path, stream, statusCode, readBody(inputStream));
+            try (AiCallControl.Registration ignored = control.onTermination(() -> closeQuietly(inputStream))) {
+                try {
+                    emitPayloadFailure(operation, model, path, stream, statusCode, readBody(inputStream));
+                } catch (AiException failure) {
+                    AiException stopped = control.failure(requestDescription, failure);
+                    if (stopped != null) {
+                        throw stopped;
+                    }
+                    throw failure;
+                }
+            }
             return;
         }
         if (body instanceof String text) {
@@ -340,15 +447,20 @@ public final class AiHttpExecutor {
                 schedule.source()));
     }
 
-    private void sleepBeforeRetry(Duration delay, String requestDescription) {
-        if (delay.isZero()) {
-            return;
-        }
+    private void sleepBeforeRetry(
+            Duration delay,
+            String requestDescription,
+            AiCallControl control) {
         try {
-            sleeper.sleep(delay);
+            if (sleeper == null) {
+                control.await(delay, requestDescription);
+            } else {
+                sleeper.sleep(delay);
+                control.throwIfStopped(requestDescription);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new AiException(capitalize(requestDescription) + " was interrupted", e);
+            throw new AiException(requestDescription + " was interrupted", e);
         }
     }
 
@@ -359,6 +471,21 @@ public final class AiHttpExecutor {
             } catch (IOException e) {
                 throw new AiException("Failed to close retry response body", e);
             }
+        }
+    }
+
+    private static void closeQuietly(InputStream inputStream) {
+        try {
+            inputStream.close();
+        } catch (IOException | RuntimeException ignored) {
+            // The call-control failure remains the primary signal. Cleanup
+            // errors from a response body must not replace it.
+        }
+    }
+
+    private static void closeBodyQuietly(Object body) {
+        if (body instanceof InputStream inputStream) {
+            closeQuietly(inputStream);
         }
     }
 
