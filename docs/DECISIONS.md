@@ -461,3 +461,22 @@ Implications:
   while the fake does not manufacture latency for total-timeout tests.
 - At the user's explicit request, this iteration remains in `Unreleased` on the existing `0.3.0`
   coordinates and does not create a version change, tag, or GitHub Release.
+
+## 2026-08-02 - Bound Complete Logical Calls Per Client
+
+Decision: Add an opt-in fair concurrency limit to each `AiClient`, with unbounded behavior as the
+compatibility default. Do not make the limit global or treat it as provider rate limiting.
+
+Context:
+
+- Retries and long-lived streams can consume provider and application capacity beyond the number of
+  business operations visible at one HTTP attempt.
+- M5 already provides a cancellation- and deadline-aware lifetime that can safely bound queue waits.
+
+Implications:
+
+- One permit covers queue exit, every retry, parsing, and complete stream consumption.
+- Queued calls emit no request attempt and retain their typed cancellation or deadline failure.
+- Default and named Spring clients configure limits independently; omitted limits stay unbounded.
+- Callers must close streams to release both the HTTP body and concurrency capacity promptly.
+- This work remains unreleased and does not change coordinates, create a tag, or publish a Release.

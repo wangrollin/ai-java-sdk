@@ -15,29 +15,25 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M5 - Per-Call Cancellation and Deadlines
+Name: M6 - Per-Client Concurrency Limits
 
-Status: completed (2026-08-01)
+Status: completed (2026-08-02)
 
 Goal:
 
-- Add explicit, provider-neutral cancellation to each Chat, Responses, and Embeddings operation.
-- Bound a complete logical call across HTTP attempts, retry waits, response parsing, and lazy stream
-  consumption without changing the existing per-attempt timeout.
-- Preserve existing client signatures, safe telemetry, deterministic testing, and Java 17 support.
+- Add optional fair backpressure per `AiClient` without changing default behavior.
+- Treat queueing, retries, and lazy stream consumption as one concurrency slot and one M5-controlled
+  lifetime.
+- Let Spring Boot default and named clients choose independent limits.
 
 Completion criteria:
 
-- `AiCallOptions` carries an optional positive total timeout and application-owned cancellation token.
-- Cancellation and deadline expiry cancel in-flight HTTP futures, wake retry waits, prevent further
-  attempts, and expose distinct `AiException` subtypes.
-- Chat and Responses streams close blocked response bodies, remain controlled until completion or
-  close, and emit at most one metadata-safe cancellation/deadline failure.
-- Existing methods without call options and ordinary early stream close retain their prior behavior.
-- `FakeAiClient` rejects pre-cancelled calls without recording requests or consuming outcomes, and
-  focused concurrency, transport, telemetry, and stream tests remain deterministic.
-- The default and Spring Boot 3.5 full-reactor verification paths pass without changing repository
-  versions or preparing a Release.
+- A positive builder limit bounds all Chat, Responses, and Embeddings operations; omission remains
+  unbounded.
+- Queued calls send no HTTP request and wake with the correct cancellation or deadline exception.
+- One permit covers retries and is retained by returned streams until every terminal cleanup path.
+- Spring properties bind independent limits for default and named clients.
+- Focused concurrency tests and both full-reactor verification paths pass without version or Release work.
 
 ## M2 Audit Result
 
@@ -49,6 +45,10 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-02: Added optional fair per-client concurrency limits across Chat, Responses, Embeddings,
+  retries, and streaming lifetimes. Queue waits observe per-call cancellation and total deadlines;
+  Spring Boot default and named clients configure limits independently, while omission remains
+  unbounded and no version or Release work is performed.
 - 2026-08-01: Added call-level `AiCallOptions`, thread-safe cancellation tokens, distinct cancellation
   and deadline exceptions, cancellable HTTP futures, control-aware retry waits, and full-lifetime
   streaming cleanup across Chat, Responses, and Embeddings. Existing methods remain compatible,
@@ -149,6 +149,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 - Streaming behavior is easy to regress because failures often happen in timeout, interrupted network, partial output, and resource cleanup paths.
 - Call cancellation is cooperative at the SDK boundary; application-owned work performed before or
   after the client invocation still needs its own cancellation policy.
+- A streaming call retains its concurrency slot until callers close or fully consume the stream;
+  leaked streams can therefore hold capacity just as they can leak response bodies.
 - Documentation can drift from implementation unless examples and verification commands remain part of normal Maven checks.
 - JUnit snippets in the testing guide are documentation rather than compiled test sources; the
   framework-neutral example and focused `FakeAiClientTest` coverage must remain aligned with them.
@@ -174,6 +176,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
+3. Evaluate metadata-safe concurrency queue telemetry after adoption evidence establishes which
+   wait and saturation signals applications actually need.
 
 ## Long-Term Goal Review
 

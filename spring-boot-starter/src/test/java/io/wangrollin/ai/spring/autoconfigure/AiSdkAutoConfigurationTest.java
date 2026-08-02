@@ -455,6 +455,35 @@ class AiSdkAutoConfigurationTest {
                 });
     }
 
+    @Test
+    void bindsIndependentConcurrencyLimitsAndRejectsInvalidValues() throws Exception {
+        startServer(exchange -> respond(exchange, 200, """
+                {"choices":[{"message":{"content":"ok"}}]}
+                """));
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues(
+                        "ai.sdk.max-concurrent-calls=2",
+                        "ai.sdk.clients.batch.api-key=batch-key",
+                        "ai.sdk.clients.batch.base-url=" + baseUrl(),
+                        "ai.sdk.clients.batch.model=batch-model",
+                        "ai.sdk.clients.batch.max-concurrent-calls=3")
+                .run(context -> {
+                    AiSdkProperties properties = context.getBean(AiSdkProperties.class);
+                    assertEquals(2, properties.getMaxConcurrentCalls());
+                    assertEquals(3, properties.getClients().get("batch").getMaxConcurrentCalls());
+                    assertEquals(List.of("default", "batch"),
+                            List.copyOf(context.getBean(AiClientRegistry.class).names()));
+                });
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues("ai.sdk.max-concurrent-calls=0")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "maxConcurrentCalls must be positive")));
+    }
+
     private String[] requiredProperties() {
         return new String[] {
                 "ai.sdk.api-key=test-key",

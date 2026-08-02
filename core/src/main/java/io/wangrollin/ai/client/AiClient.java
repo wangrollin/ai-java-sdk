@@ -15,6 +15,7 @@ import io.wangrollin.ai.error.AiError;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.internal.control.AiCallControl;
+import io.wangrollin.ai.internal.control.AiConcurrencyLimiter;
 import io.wangrollin.ai.internal.control.AiControlledInputStream;
 import io.wangrollin.ai.internal.http.AiHttpExecutor;
 import io.wangrollin.ai.internal.http.AiHttpRequestSpec;
@@ -66,6 +67,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     private final Duration timeout;
     private final AiProviderAdapter providerAdapter;
     private final AiHttpExecutor httpExecutor;
+    private final AiConcurrencyLimiter concurrencyLimiter;
 
     private AiClient(Builder builder) {
         this.apiKey = requireText(builder.apiKey, "apiKey");
@@ -80,6 +82,9 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
             throw new IllegalArgumentException("timeout must be positive");
         }
         this.providerAdapter = providerAdapter(builder.provider == null ? providerPreset.provider() : builder.provider);
+        this.concurrencyLimiter = builder.maxConcurrentCalls == null
+                ? AiConcurrencyLimiter.unbounded()
+                : AiConcurrencyLimiter.bounded(builder.maxConcurrentCalls);
         RetryPolicy retryPolicy = builder.retryPolicy == null ? RetryPolicy.none() : builder.retryPolicy;
         AiEventListener eventListener = builder.eventListener == null ? AiEventListener.NOOP : builder.eventListener;
         AiPayloadDiagnosticsListener payloadDiagnosticsListener = builder.payloadDiagnosticsListener == null
@@ -118,7 +123,8 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     public EmbeddingResult embed(EmbeddingRequest request, AiCallOptions options) {
         Objects.requireNonNull(request, "request must not be null");
         Objects.requireNonNull(options, "options must not be null");
-        try (AiCallControl control = AiCallControl.start(options)) {
+        try (AiCallControl control = AiCallControl.start(options);
+                AiConcurrencyLimiter.Permit ignored = concurrencyLimiter.acquire(control, "Embedding request")) {
             control.throwIfStopped("Embedding request");
             ProviderRequestSpec providerRequest = providerAdapter.embeddingRequest(request, defaultEmbeddingModel);
             HttpRequest httpRequest = providerHttpRequestBuilder(providerRequest)
@@ -188,7 +194,8 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     public ChatResponse chat(ChatRequest request, AiCallOptions options) {
         Objects.requireNonNull(request, "request must not be null");
         Objects.requireNonNull(options, "options must not be null");
-        try (AiCallControl control = AiCallControl.start(options)) {
+        try (AiCallControl control = AiCallControl.start(options);
+                AiConcurrencyLimiter.Permit ignored = concurrencyLimiter.acquire(control, "Chat request")) {
             control.throwIfStopped("Chat request");
             ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, false);
             HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
@@ -275,9 +282,11 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         Objects.requireNonNull(request, "request must not be null");
         Objects.requireNonNull(options, "options must not be null");
         AiCallControl control = AiCallControl.start(options);
+        AiConcurrencyLimiter.Permit permit = null;
         boolean lifetimeTransferred = false;
         InputStream controlledBody = null;
         try {
+            permit = concurrencyLimiter.acquire(control, "Streaming chat request");
             control.throwIfStopped("Streaming chat request");
             ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, true);
             HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
@@ -327,8 +336,10 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                         exception);
                 throw exception;
             }
+            AiConcurrencyLimiter.Permit streamPermit = permit;
             controlledBody = new AiControlledInputStream(
-                    response.body(), control, "Streaming chat request");
+                    response.body(), control, "Streaming chat request", streamPermit::close);
+            permit = null;
             checkCallControl(
                     control, "Streaming chat request", providerRequest, result, response.statusCode());
             httpExecutor.emitSuccess(
@@ -358,6 +369,9 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         } finally {
             if (!lifetimeTransferred) {
                 closeQuietly(controlledBody);
+                if (permit != null) {
+                    permit.close();
+                }
                 control.close();
             }
         }
@@ -372,7 +386,8 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     public ResponseResult respond(ResponseRequest request, AiCallOptions options) {
         Objects.requireNonNull(request, "request must not be null");
         Objects.requireNonNull(options, "options must not be null");
-        try (AiCallControl control = AiCallControl.start(options)) {
+        try (AiCallControl control = AiCallControl.start(options);
+                AiConcurrencyLimiter.Permit ignored = concurrencyLimiter.acquire(control, "Response request")) {
             control.throwIfStopped("Response request");
             ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, false);
             HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
@@ -460,9 +475,11 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         Objects.requireNonNull(request, "request must not be null");
         Objects.requireNonNull(options, "options must not be null");
         AiCallControl control = AiCallControl.start(options);
+        AiConcurrencyLimiter.Permit permit = null;
         boolean lifetimeTransferred = false;
         InputStream controlledBody = null;
         try {
+            permit = concurrencyLimiter.acquire(control, "Streaming response request");
             control.throwIfStopped("Streaming response request");
             ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, true);
             HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
@@ -512,8 +529,10 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                         exception);
                 throw exception;
             }
+            AiConcurrencyLimiter.Permit streamPermit = permit;
             controlledBody = new AiControlledInputStream(
-                    response.body(), control, "Streaming response request");
+                    response.body(), control, "Streaming response request", streamPermit::close);
+            permit = null;
             checkCallControl(
                     control, "Streaming response request", providerRequest, result, response.statusCode());
             httpExecutor.emitSuccess(
@@ -543,6 +562,9 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         } finally {
             if (!lifetimeTransferred) {
                 closeQuietly(controlledBody);
+                if (permit != null) {
+                    permit.close();
+                }
                 control.close();
             }
         }
@@ -731,6 +753,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         private HttpClient httpClient;
         private AiProvider provider;
         private AiProviderPreset providerPreset;
+        private Integer maxConcurrentCalls;
 
         private Builder() {
         }
@@ -837,6 +860,20 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
          */
         public Builder retryPolicy(RetryPolicy retryPolicy) {
             this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy must not be null");
+            return this;
+        }
+
+        /**
+         * Limits active logical calls for this client. Calls beyond the limit
+         * wait fairly, and their {@link AiCallOptions} cancellation or total
+         * timeout remains active while waiting. Streaming calls retain a slot
+         * until the returned stream is closed or reaches end of input.
+         *
+         * @param maxConcurrentCalls positive per-client call limit
+         * @return this builder
+         */
+        public Builder maxConcurrentCalls(int maxConcurrentCalls) {
+            this.maxConcurrentCalls = maxConcurrentCalls;
             return this;
         }
 

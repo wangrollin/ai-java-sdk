@@ -7,6 +7,9 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- Optional fair per-client concurrency limits across Chat, Responses, Embeddings, retries, and full
+  streaming lifetimes, with cancellation- and deadline-aware queue waits and independent Spring
+  Boot configuration for default and named clients.
 - Per-call `AiCallOptions` with thread-safe cancellation tokens and end-to-end total timeouts across
   Chat, Responses, Embeddings, retry waits, and complete streaming consumption.
 - Dedicated `AiCallCancelledException` and `AiDeadlineExceededException` failure types, safe

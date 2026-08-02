@@ -62,6 +62,7 @@ The SDK now includes the first production-oriented layers around that foundation
 - [x] Provider presets for common OpenAI-compatible model services and Anthropic.
 - [x] Batch-oriented OpenAI-compatible Embeddings API with ordered vectors and token usage.
 - [x] Per-call cancellation and end-to-end timeouts across synchronous, retrying, and streaming operations.
+- [x] Optional per-client concurrency limits with cancellation-aware backpressure.
 - [x] Compilable examples for chat, streaming, responses, tool calling, diagnostics, metrics, and tests.
 
 ## Spring Boot Workflow Example
@@ -155,9 +156,10 @@ through GitHub Releases rather than a public Maven repository. Build the tag loc
 `mvn install`, or download the release assets from GitHub when managing the jars directly, and keep
 all SDK modules on the same version.
 
-The current `main` branch additionally contains unreleased per-call cancellation and end-to-end
-timeout controls. Its Maven coordinates intentionally remain unchanged for this development
-iteration; no newer artifact or GitHub Release has been published.
+The current `main` branch additionally contains unreleased per-call cancellation, end-to-end
+timeout controls, and optional per-client concurrency limits. Its Maven coordinates intentionally
+remain unchanged for this development iteration; no newer artifact or GitHub Release has been
+published.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for release contents and
 [`docs/UPGRADING.md`](docs/UPGRADING.md) for the `0.1.0` to `0.2.0` migration requirements.
@@ -571,6 +573,25 @@ previous behavior, and call controls are local rather than Spring Boot configura
 payload fields. Existing third-party interface implementations remain compatible; their default
 overloads reject non-empty controls until the implementation explicitly supports them.
 
+## Client Concurrency Limits
+
+Use `maxConcurrentCalls(...)` to bound the complete logical calls active on one `AiClient`. Excess
+calls wait fairly before any provider request is sent; their cancellation token and total timeout
+remain active while queued. One slot covers all retries, and a streaming call retains its slot until
+the stream reaches end of input or is closed, so always keep streams in try-with-resources.
+
+```java
+AiClient client = AiClient.builder()
+    .apiKey(System.getenv("OPENAI_API_KEY"))
+    .baseUrl(System.getenv("OPENAI_BASE_URL"))
+    .defaultModel("gpt-4.1-mini")
+    .maxConcurrentCalls(32)
+    .build();
+```
+
+The default remains unbounded for compatibility. Limits are local to each client instance; they are
+not a provider rate limiter or a process-wide quota shared by separately constructed clients.
+
 ## Responses API
 
 The SDK also includes an OpenAI-compatible Responses API client for text output. It reuses the same
@@ -754,6 +775,7 @@ ai.sdk.provider=openai-compatible
 ai.sdk.provider-preset=openai
 ai.sdk.base-url=${OPENAI_BASE_URL}
 ai.sdk.timeout=30s
+ai.sdk.max-concurrent-calls=32
 ai.sdk.retry.enabled=true
 ai.sdk.retry.max-attempts=3
 ai.sdk.retry.initial-delay=200ms
@@ -785,7 +807,8 @@ class AssistantService {
 
 If the application defines `AiEventListener`, `AiPayloadDiagnosticsListener`, `AiRedactionPolicy`,
 or `java.net.http.HttpClient` beans, the starter passes them into the SDK builder. Retry remains
-disabled unless `ai.sdk.retry.enabled=true` is set, matching the core SDK default behavior.
+disabled unless `ai.sdk.retry.enabled=true` is set, matching the core SDK default behavior. Omit
+`ai.sdk.max-concurrent-calls` to preserve unbounded concurrency.
 `ai.sdk.provider` defaults to `openai-compatible`, so applications can omit it until they need to
 make provider protocol selection explicit across environments. `ai.sdk.provider-preset` defaults to
 `openai`; use `ai.sdk.provider=anthropic` and `ai.sdk.provider-preset=anthropic` for Claude. Always
@@ -795,8 +818,8 @@ set `ai.sdk.base-url`; presets expose reference endpoints but do not bind the ru
 
 Applications that use separate provider accounts or endpoints can configure additional clients
 under `ai.sdk.clients.<name>`. Each named client is fully independent and must provide its own
-credentials, base URL, and model. Timeout and retry settings use their normal SDK defaults when
-omitted, but never inherit overrides from the default client.
+credentials, base URL, and model. Timeout, retry, and concurrency-limit settings use their normal
+SDK defaults when omitted, but never inherit overrides from the default client.
 
 ```properties
 ai.sdk.clients.embeddings.api-key=${EMBEDDING_API_KEY}
@@ -806,6 +829,7 @@ ai.sdk.clients.embeddings.embedding-model=text-embedding-3-small
 ai.sdk.clients.embeddings.provider=openai-compatible
 ai.sdk.clients.embeddings.provider-preset=openai
 ai.sdk.clients.embeddings.timeout=30s
+ai.sdk.clients.embeddings.max-concurrent-calls=8
 ai.sdk.clients.embeddings.retry.enabled=true
 ai.sdk.clients.embeddings.retry.max-attempts=3
 ```

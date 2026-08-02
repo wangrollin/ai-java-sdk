@@ -57,6 +57,12 @@ public class AiSdkProperties {
     private Duration timeout = AiClient.DEFAULT_TIMEOUT;
 
     /**
+     * Optional maximum number of logical calls active on the default client.
+     * A missing value preserves unbounded concurrency.
+     */
+    private Integer maxConcurrentCalls;
+
+    /**
      * Retry settings for transient provider failures.
      */
     private Retry retry = new Retry();
@@ -124,6 +130,14 @@ public class AiSdkProperties {
 
     public void setTimeout(Duration timeout) {
         this.timeout = timeout;
+    }
+
+    public Integer getMaxConcurrentCalls() {
+        return maxConcurrentCalls;
+    }
+
+    public void setMaxConcurrentCalls(Integer maxConcurrentCalls) {
+        this.maxConcurrentCalls = maxConcurrentCalls;
     }
 
     public Retry getRetry() {
@@ -214,6 +228,9 @@ public class AiSdkProperties {
         /** HTTP connection and request timeout used only by this named client. */
         private Duration timeout = AiClient.DEFAULT_TIMEOUT;
 
+        /** Optional active-call limit used only by this named client. */
+        private Integer maxConcurrentCalls;
+
         /** Retry policy used only by this named client. */
         private Retry retry = new Retry();
 
@@ -271,6 +288,14 @@ public class AiSdkProperties {
 
         public void setTimeout(Duration timeout) {
             this.timeout = timeout;
+        }
+
+        public Integer getMaxConcurrentCalls() {
+            return maxConcurrentCalls;
+        }
+
+        public void setMaxConcurrentCalls(Integer maxConcurrentCalls) {
+            this.maxConcurrentCalls = maxConcurrentCalls;
         }
 
         public Retry getRetry() {

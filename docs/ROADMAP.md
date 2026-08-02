@@ -138,6 +138,27 @@ Outcome:
 - The feature remains unreleased on the existing repository coordinates as explicitly requested;
   no version, tag, or Release work is part of this milestone.
 
+## M6 - Per-Client Concurrency Limits
+
+Status: completed (2026-08-02)
+
+Intent:
+
+- Let applications bound provider pressure and local resource use per configured client without
+  introducing a global scheduler or provider-specific rate-limit policy.
+- Count one logical call across queueing, retries, and complete stream consumption while keeping
+  queued waits under the M5 cancellation and total-timeout contract.
+
+Outcome:
+
+- `AiClient.Builder.maxConcurrentCalls(...)` enables a fair, optional bulkhead; existing clients
+  remain unbounded by default.
+- Calls beyond the limit do not reach the provider until a slot is available, and queued cancellation
+  or deadline expiry preserves the existing typed failures.
+- Chat and Responses streams retain their slot until close, EOF, cancellation, or deadline expiry.
+- Spring Boot default and named clients accept independent `max-concurrent-calls` settings.
+- The feature remains unreleased on the existing coordinates; no version, tag, or Release is created.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration
@@ -160,5 +181,6 @@ claims.
 
 ### Production Control Plane
 
-Continue hardening timeout, cancellation, retry, streaming, error classification, metrics, tracing,
-redaction, and release verification so production behavior remains the project's main advantage.
+Continue hardening timeout, cancellation, concurrency, retry, streaming, error classification,
+metrics, tracing, redaction, and release verification so production behavior remains the project's
+main advantage.

@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class AiControlledInputStream extends FilterInputStream {
     private final AiCallControl control;
     private final String requestDescription;
+    private final Runnable closeAction;
     private final AiCallControl.Registration terminationRegistration;
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -31,11 +32,30 @@ public final class AiControlledInputStream extends FilterInputStream {
             InputStream inputStream,
             AiCallControl control,
             String requestDescription) {
+        this(inputStream, control, requestDescription, () -> {
+        });
+    }
+
+    /**
+     * Wraps a streaming body and runs an idempotent action whenever its lifetime
+     * ends, including cancellation that closes a body before the caller reads it.
+     *
+     * @param inputStream provider response body
+     * @param control active call control
+     * @param requestDescription capitalized operation description
+     * @param closeAction resource release action, such as returning a concurrency permit
+     */
+    public AiControlledInputStream(
+            InputStream inputStream,
+            AiCallControl control,
+            String requestDescription,
+            Runnable closeAction) {
         super(Objects.requireNonNull(inputStream, "inputStream must not be null"));
         this.control = Objects.requireNonNull(control, "control must not be null");
         this.requestDescription = Objects.requireNonNull(
                 requestDescription,
                 "requestDescription must not be null");
+        this.closeAction = Objects.requireNonNull(closeAction, "closeAction must not be null");
         this.terminationRegistration = control.onTermination(this::closeAfterTermination);
     }
 
@@ -77,7 +97,11 @@ public final class AiControlledInputStream extends FilterInputStream {
         // close remains a normal stream termination even at a deadline race.
         terminationRegistration.close();
         control.close();
-        super.close();
+        try {
+            super.close();
+        } finally {
+            closeAction.run();
+        }
     }
 
     private void closeAfterTermination() {
@@ -86,6 +110,8 @@ public final class AiControlledInputStream extends FilterInputStream {
         } catch (IOException ignored) {
             // The next read reports the cancellation/deadline exception. A
             // close failure must not hide the signal that initiated cleanup.
+        } finally {
+            closeAction.run();
         }
     }
 
