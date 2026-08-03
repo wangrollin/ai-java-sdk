@@ -5,6 +5,7 @@ import io.wangrollin.ai.client.AiCancellationToken;
 import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.error.AiStreamIdleTimeoutException;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -22,16 +23,18 @@ import java.util.concurrent.TimeUnit;
  * Internal lifetime shared by request opening, retries, parsing, and lazy stream consumption.
  *
  * <p>A single control object preserves the first terminal reason across racing
- * cancellation and deadline signals. Resources register short cleanup actions
- * so a blocked HTTP future or response stream can be released immediately.
+ * cancellation, total-deadline, and stream-idle signals. Resources register
+ * short cleanup actions so a blocked HTTP future or response stream can be
+ * released immediately.
  */
 public final class AiCallControl implements AutoCloseable {
     private static final Registration NOOP_REGISTRATION = () -> {
     };
-    private static final ScheduledThreadPoolExecutor DEADLINE_SCHEDULER = deadlineScheduler();
+    private static final ScheduledThreadPoolExecutor CONTROL_SCHEDULER = controlScheduler();
 
     private final Object monitor = new Object();
     private final Map<Long, Runnable> terminationActions = new LinkedHashMap<>();
+    private final Duration streamIdleTimeout;
     private StopReason stopReason = StopReason.ACTIVE;
     private boolean closed;
     private long nextActionId;
@@ -40,12 +43,13 @@ public final class AiCallControl implements AutoCloseable {
     private ScheduledFuture<?> deadlineTask;
 
     private AiCallControl(AiCallOptions options) {
+        streamIdleTimeout = options.streamIdleTimeout();
         AiCancellationToken token = options.cancellationToken();
         cancellationRegistration = token.onCancellation(() -> stop(StopReason.CANCELLED));
 
         Duration totalTimeout = options.totalTimeout();
         if (totalTimeout != null && isActive()) {
-            ScheduledFuture<?> scheduled = DEADLINE_SCHEDULER.schedule(
+            ScheduledFuture<?> scheduled = CONTROL_SCHEDULER.schedule(
                     () -> stop(StopReason.DEADLINE_EXCEEDED),
                     saturatedNanos(totalTimeout),
                     TimeUnit.NANOSECONDS);
@@ -67,7 +71,7 @@ public final class AiCallControl implements AutoCloseable {
     }
 
     /**
-     * Fails immediately when cancellation or the deadline has won the call race.
+     * Fails immediately when any configured call-control signal has won the race.
      *
      * @param requestDescription capitalized operation description
      */
@@ -83,7 +87,7 @@ public final class AiCallControl implements AutoCloseable {
      *
      * @param requestDescription capitalized operation description
      * @param cause failure observed after a stop signal
-     * @return cancellation/deadline exception, or {@code null} while still active
+     * @return typed call-control exception, or {@code null} while still active
      */
     public AiException failure(String requestDescription, Throwable cause) {
         Objects.requireNonNull(requestDescription, "requestDescription must not be null");
@@ -98,7 +102,40 @@ public final class AiCallControl implements AutoCloseable {
             case DEADLINE_EXCEEDED -> cause == null
                     ? new AiDeadlineExceededException(requestDescription + " exceeded its total timeout")
                     : new AiDeadlineExceededException(requestDescription + " exceeded its total timeout", cause);
+            case STREAM_IDLE_TIMEOUT -> cause == null
+                    ? new AiStreamIdleTimeoutException(
+                            requestDescription + " exceeded its stream idle timeout")
+                    : new AiStreamIdleTimeoutException(
+                            requestDescription + " exceeded its stream idle timeout", cause);
             case ACTIVE -> null;
+        };
+    }
+
+    /**
+     * Arms the optional timeout for one blocking stream-body read.
+     *
+     * <p>The returned registration must be closed as soon as the read returns.
+     * Scheduling per read, instead of for the whole returned stream lifetime,
+     * avoids treating application processing between deltas as provider idle
+     * time while still waking a read that would otherwise block indefinitely.
+     *
+     * @return registration that disarms this read's timeout
+     */
+    public Registration startStreamRead() {
+        if (streamIdleTimeout == null || !isActive()) {
+            return NOOP_REGISTRATION;
+        }
+        ScheduledFuture<?> idleTask = CONTROL_SCHEDULER.schedule(
+                () -> stop(StopReason.STREAM_IDLE_TIMEOUT),
+                saturatedNanos(streamIdleTimeout),
+                TimeUnit.NANOSECONDS);
+        Registration terminationRegistration = onTermination(() -> idleTask.cancel(false));
+        if (!isActive()) {
+            idleTask.cancel(false);
+        }
+        return () -> {
+            terminationRegistration.close();
+            idleTask.cancel(false);
         };
     }
 
@@ -190,10 +227,11 @@ public final class AiCallControl implements AutoCloseable {
             scheduled = deadlineTask;
             tokenRegistration = cancellationRegistration;
         }
-        // A deadline must remove its observer from a potentially long-lived
-        // application token even when the caller never touches the stream again.
+        // Every terminal signal removes its observer from a potentially
+        // long-lived application token. When another signal wins, also remove
+        // the total-deadline task so it cannot retain a completed stream.
         tokenRegistration.close();
-        if (reason == StopReason.CANCELLED && scheduled != null) {
+        if (reason != StopReason.DEADLINE_EXCEEDED && scheduled != null) {
             scheduled.cancel(false);
         }
         actions.forEach(AiCallControl::runSafely);
@@ -213,9 +251,9 @@ public final class AiCallControl implements AutoCloseable {
         }
     }
 
-    private static ScheduledThreadPoolExecutor deadlineScheduler() {
+    private static ScheduledThreadPoolExecutor controlScheduler() {
         ThreadFactory factory = runnable -> {
-            Thread thread = new Thread(runnable, "ai-java-sdk-deadline");
+            Thread thread = new Thread(runnable, "ai-java-sdk-call-control");
             thread.setDaemon(true);
             return thread;
         };
@@ -237,7 +275,8 @@ public final class AiCallControl implements AutoCloseable {
     private enum StopReason {
         ACTIVE,
         CANCELLED,
-        DEADLINE_EXCEEDED
+        DEADLINE_EXCEEDED,
+        STREAM_IDLE_TIMEOUT
     }
 
     /**

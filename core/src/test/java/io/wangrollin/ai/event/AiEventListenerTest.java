@@ -13,6 +13,7 @@ import io.wangrollin.ai.client.AiClient;
 import io.wangrollin.ai.client.RetryPolicy;
 import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.error.AiStreamIdleTimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -298,6 +301,58 @@ class AiEventListenerTest {
     }
 
     @Test
+    void streamIdleTimeoutClosesStalledBodyEmitsFailureAndReleasesPermit() throws Exception {
+        RecordingAiEventListener listener = new RecordingAiEventListener();
+        CountDownLatch releaseServer = new CountDownLatch(1);
+        AtomicInteger requests = new AtomicInteger();
+        startServer(exchange -> {
+            if (requests.incrementAndGet() == 1) {
+                startStalledStream(exchange, releaseServer);
+                return;
+            }
+            respond(exchange, 200, """
+                    {"choices":[{"message":{"content":"after timeout"}}]}
+                    """);
+        });
+        AiClient client = AiClient.builder()
+                .apiKey("test-key")
+                .baseUrl("http://localhost:" + server.getAddress().getPort())
+                .defaultModel("test-model")
+                .timeout(Duration.ofSeconds(5))
+                .maxConcurrentCalls(1)
+                .eventListener(listener)
+                .build();
+        AiCallOptions options = AiCallOptions.builder()
+                .streamIdleTimeout(Duration.ofMillis(100))
+                .build();
+
+        ChatRequest request = ChatRequest.builder()
+                .message(ChatMessage.user("secret prompt"))
+                .build();
+        try (ChatStream stream = client.stream(request, options)) {
+            var iterator = stream.iterator();
+            assertTrue(iterator.hasNext());
+            assertEquals("first", iterator.next().text());
+
+            assertThrows(AiStreamIdleTimeoutException.class, iterator::hasNext);
+            assertTrue(listener.awaitFailure());
+            assertEquals(1, listener.failed.size());
+            assertEquals(AiStreamIdleTimeoutException.class.getName(),
+                    listener.failed.get(0).exceptionType());
+            assertFalse(listener.failed.get(0).message().contains("secret prompt"));
+        } finally {
+            releaseServer.countDown();
+        }
+
+        ChatResponse response = client.chat(request, AiCallOptions.builder()
+                .totalTimeout(Duration.ofSeconds(2))
+                .build());
+        assertEquals("after timeout", response.text());
+        assertEquals(2, requests.get());
+        assertEquals(1, listener.failed.size());
+    }
+
+    @Test
     void defaultNoopListenerDoesNotChangeBehavior() throws Exception {
         startServer(exchange -> respond(exchange, 200, """
                 {"choices":[{"message":{"content":"ok"}}]}
@@ -376,6 +431,25 @@ class AiEventListenerTest {
         }
     }
 
+    private static void startStalledStream(
+            HttpExchange exchange,
+            CountDownLatch releaseServer) throws InterruptedException {
+        try {
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write(("data: "
+                    + "{\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            exchange.getResponseBody().flush();
+            releaseServer.await(2, TimeUnit.SECONDS);
+        } catch (IOException ignored) {
+            // The idle timeout deliberately closes the client side while this
+            // handler still owns the stalled response.
+        } finally {
+            exchange.close();
+        }
+    }
+
     @FunctionalInterface
     private interface ExchangeHandler {
         void handle(HttpExchange exchange) throws Exception;
@@ -385,6 +459,7 @@ class AiEventListenerTest {
         private final List<AiRequestEvent> started = new ArrayList<>();
         private final List<AiResponseEvent> succeeded = new ArrayList<>();
         private final List<AiFailureEvent> failed = new ArrayList<>();
+        private final CountDownLatch failureObserved = new CountDownLatch(1);
 
         @Override
         public void requestStarted(AiRequestEvent event) {
@@ -399,6 +474,11 @@ class AiEventListenerTest {
         @Override
         public void requestFailed(AiFailureEvent event) {
             failed.add(event);
+            failureObserved.countDown();
+        }
+
+        private boolean awaitFailure() throws InterruptedException {
+            return failureObserved.await(2, TimeUnit.SECONDS);
         }
     }
 

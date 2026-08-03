@@ -7,6 +7,7 @@ import io.wangrollin.ai.client.AiCancellationTokenSource;
 import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.error.AiStreamIdleTimeoutException;
 import io.wangrollin.ai.response.ResponseDelta;
 import io.wangrollin.ai.response.ResponseStream;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,7 @@ class AiControlledInputStreamTest {
     void cancellationClosesBlockedChatStreamAndPreservesFailureType() throws Exception {
         AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
         AiCallOptions options = AiCallOptions.builder()
+                .streamIdleTimeout(Duration.ofSeconds(1))
                 .cancellationToken(cancellation.token())
                 .build();
         BlockingInputStream body = new BlockingInputStream();
@@ -66,6 +68,7 @@ class AiControlledInputStreamTest {
     void deadlineClosesBlockedResponseStreamAndPreservesFailureType() throws Exception {
         AiCallOptions options = AiCallOptions.builder()
                 .totalTimeout(Duration.ofMillis(100))
+                .streamIdleTimeout(Duration.ofSeconds(1))
                 .build();
         BlockingInputStream body = new BlockingInputStream();
         List<AiException> failures = new ArrayList<>();
@@ -91,10 +94,59 @@ class AiControlledInputStreamTest {
     }
 
     @Test
+    void idleTimeoutClosesBlockedChatStreamAndPreservesFailureType() throws Exception {
+        AiCallOptions options = AiCallOptions.builder()
+                .totalTimeout(Duration.ofSeconds(1))
+                .streamIdleTimeout(Duration.ofMillis(100))
+                .build();
+        BlockingInputStream body = new BlockingInputStream();
+        List<AiException> failures = new ArrayList<>();
+        AiCallControl control = AiCallControl.start(options);
+        ChatStream stream = new ChatStream(
+                new AiControlledInputStream(body, control, "Streaming chat request"),
+                data -> new ChatDelta(data, null),
+                failures::add);
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+
+        try (stream) {
+            Future<Boolean> reading = worker.submit(() -> stream.iterator().hasNext());
+            assertTrue(body.awaitRead());
+            ExecutionException failure = assertThrows(ExecutionException.class, reading::get);
+
+            assertInstanceOf(AiStreamIdleTimeoutException.class, failure.getCause());
+            assertTrue(body.closed());
+            assertEquals(1, failures.size());
+            assertInstanceOf(AiStreamIdleTimeoutException.class, failures.get(0));
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test
+    void idleTimeoutDoesNotCountCallerTimeBetweenReads() throws Exception {
+        AiCallOptions options = AiCallOptions.builder()
+                .streamIdleTimeout(Duration.ofMillis(50))
+                .build();
+        AiCallControl control = AiCallControl.start(options);
+
+        try (AiControlledInputStream stream = new AiControlledInputStream(
+                new ByteArrayInputStream(new byte[] {42}),
+                control,
+                "Streaming chat request")) {
+            // The idle budget is deliberately scoped to a blocked body read.
+            // Slow application work between deltas must not close the stream.
+            Thread.sleep(150);
+
+            assertEquals(42, stream.read());
+        }
+    }
+
+    @Test
     void explicitCloseDisarmsCallControlsWithoutReportingFailure() {
         AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
         AiCallOptions options = AiCallOptions.builder()
                 .totalTimeout(Duration.ofSeconds(1))
+                .streamIdleTimeout(Duration.ofSeconds(1))
                 .cancellationToken(cancellation.token())
                 .build();
         List<AiException> failures = new ArrayList<>();

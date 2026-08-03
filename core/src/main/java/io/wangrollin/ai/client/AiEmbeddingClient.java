@@ -20,7 +20,8 @@ public interface AiEmbeddingClient {
     EmbeddingResult embed(EmbeddingRequest request);
 
     /**
-     * Generates embeddings with call-level cancellation and deadline controls.
+     * Generates embeddings with local call controls. Stream-specific controls
+     * have no effect because embedding results are not streamed.
      *
      * @param request embedding request to send
      * @param options local execution controls

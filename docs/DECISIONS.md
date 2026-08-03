@@ -480,3 +480,27 @@ Implications:
 - Default and named Spring clients configure limits independently; omitted limits stay unbounded.
 - Callers must close streams to release both the HTTP body and concurrency capacity promptly.
 - This work remains unreleased and does not change coordinates, create a tag, or publish a Release.
+
+## 2026-08-03 - Time Only Active Blocking Stream Reads
+
+Decision: Add an optional per-call stream idle timeout that runs around each blocking provider-body
+read. Do not start one continuous timer when a stream is returned, and do not turn it into global
+Spring Boot configuration.
+
+Context:
+
+- The client HTTP timeout primarily governs opening an input-stream response, while an opened stream
+  can stop delivering bytes without completing.
+- A total call timeout bounds that case, but applications may need a generous overall generation
+  budget and a much shorter limit for a provider connection that has stopped making progress.
+- Counting time between iterator calls would mistake application processing and downstream
+  backpressure for provider inactivity.
+
+Implications:
+
+- Every underlying Chat or Responses body read receives a fresh positive idle budget from
+  `AiCallOptions`; successful reads disarm it until the caller asks for more data.
+- A stalled read uses a distinct `AiStreamIdleTimeoutException` and the existing M5 stop path, so
+  response bodies, cancellation registrations, safe failure events, and M6 permits are released.
+- Calls without the option retain unlimited stream idle time, fake streams remain immediate, and no
+  coordinate, tag, Release, or provider payload changes are introduced.

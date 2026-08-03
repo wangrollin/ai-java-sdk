@@ -159,6 +159,29 @@ Outcome:
 - Spring Boot default and named clients accept independent `max-concurrent-calls` settings.
 - The feature remains unreleased on the existing coordinates; no version, tag, or Release is created.
 
+## M7 - Streaming Idle Timeouts
+
+Status: completed (2026-08-03)
+
+Intent:
+
+- Bound a stalled provider stream without requiring every operation to use a short total deadline.
+- Measure provider inactivity only while application code is blocked reading, rather than counting
+  time spent processing an already delivered delta.
+- Reuse the M5 lifetime so timeout races, response cleanup, safe failure events, and M6 concurrency
+  permit release keep one consistent terminal path.
+
+Outcome:
+
+- `AiCallOptions.streamIdleTimeout(...)` applies an optional fresh timeout to each Chat and
+  Responses provider-body read; omission preserves unlimited read idle time.
+- A stalled read closes the response body and raises `AiStreamIdleTimeoutException`, while ordinary
+  caller close and time between reads remain unaffected.
+- Cancellation, total deadlines, and stream idle timeouts preserve the first terminal reason and
+  emit no duplicate stream failure event.
+- Focused control and real local HTTP tests cover blocked reads, caller processing gaps, cleanup,
+  and safe event emission without changing coordinates or publishing a Release.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

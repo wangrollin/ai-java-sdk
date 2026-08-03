@@ -22,7 +22,7 @@ public interface AiChatClient {
     ChatResponse chat(ChatRequest request);
 
     /**
-     * Sends a chat request with call-level cancellation and deadline controls.
+     * Sends a chat request with local call controls.
      *
      * <p>The default implementation preserves compatibility for third-party
      * clients that implement only the original method. Such clients must
@@ -49,8 +49,8 @@ public interface AiChatClient {
     ChatStream stream(ChatRequest request);
 
     /**
-     * Opens a chat stream with controls that remain active until the stream is
-     * completed or closed.
+     * Opens a chat stream with cancellation, total-timeout, and blocked-read
+     * idle controls that remain active until the stream is completed or closed.
      *
      * @param request chat request to send
      * @param options local execution controls

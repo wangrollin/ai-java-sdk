@@ -9,6 +9,7 @@ import io.wangrollin.ai.diagnostic.AiPayloadFailureEvent;
 import io.wangrollin.ai.diagnostic.AiPayloadRequestEvent;
 import io.wangrollin.ai.diagnostic.AiPayloadResponseEvent;
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.error.AiStreamIdleTimeoutException;
 import io.wangrollin.ai.response.ResponseDelta;
 import io.wangrollin.ai.response.ResponseInputMessage;
 import io.wangrollin.ai.response.ResponseInputPart;
@@ -29,6 +30,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -325,6 +328,41 @@ class AiResponseClientTest {
 
         JsonNode requestJson = OBJECT_MAPPER.readTree(captured.get().body());
         assertTrue(requestJson.path("stream").asBoolean());
+    }
+
+    @Test
+    void responseStreamIdleTimeoutStopsStalledProviderRead() throws Exception {
+        CountDownLatch releaseServer = new CountDownLatch(1);
+        startServer(exchange -> {
+            try {
+                exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                exchange.sendResponseHeaders(200, 0);
+                exchange.getResponseBody().write(("data: "
+                        + "{\"type\":\"response.output_text.delta\",\"delta\":\"first\"}\n\n")
+                        .getBytes(StandardCharsets.UTF_8));
+                exchange.getResponseBody().flush();
+                releaseServer.await(2, TimeUnit.SECONDS);
+            } catch (IOException ignored) {
+                // The expected idle timeout closes the client side first.
+            } finally {
+                exchange.close();
+            }
+        });
+        AiCallOptions options = AiCallOptions.builder()
+                .streamIdleTimeout(Duration.ofMillis(100))
+                .build();
+
+        try (ResponseStream stream = testClient().streamResponse(ResponseRequest.builder()
+                .input("Hello")
+                .build(), options)) {
+            var iterator = stream.iterator();
+            assertTrue(iterator.hasNext());
+            assertEquals(new ResponseDelta("first", false), iterator.next());
+
+            assertThrows(AiStreamIdleTimeoutException.class, iterator::hasNext);
+        } finally {
+            releaseServer.countDown();
+        }
     }
 
     @Test

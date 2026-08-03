@@ -9,10 +9,10 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Response body that closes its delegate when a call is cancelled or expires.
+ * Response body that closes its delegate when a call is cancelled or times out.
  *
  * <p>The wrapper translates the resulting I/O wake-up back to the stable SDK
- * cancellation exception and owns the call control until the stream is closed.
+ * call-control exception and owns the call control until the stream is closed.
  */
 public final class AiControlledInputStream extends FilterInputStream {
     private final AiCallControl control;
@@ -63,10 +63,13 @@ public final class AiControlledInputStream extends FilterInputStream {
     public int read() throws IOException {
         control.throwIfStopped(requestDescription);
         try {
-            int value = super.read();
+            int value;
+            try (AiCallControl.Registration ignored = control.startStreamRead()) {
+                value = super.read();
+            }
             // Some InputStream implementations wake a close-blocked read with
             // EOF instead of IOException. Recheck after every read so that
-            // cancellation remains distinguishable from normal completion.
+            // call-control failures remain distinguishable from normal completion.
             control.throwIfStopped(requestDescription);
             return value;
         } catch (IOException failure) {
@@ -79,7 +82,10 @@ public final class AiControlledInputStream extends FilterInputStream {
     public int read(byte[] bytes, int offset, int length) throws IOException {
         control.throwIfStopped(requestDescription);
         try {
-            int count = super.read(bytes, offset, length);
+            int count;
+            try (AiCallControl.Registration ignored = control.startStreamRead()) {
+                count = super.read(bytes, offset, length);
+            }
             control.throwIfStopped(requestDescription);
             return count;
         } catch (IOException failure) {
@@ -93,8 +99,8 @@ public final class AiControlledInputStream extends FilterInputStream {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        // Disarm cancellation before closing the body so an explicit caller
-        // close remains a normal stream termination even at a deadline race.
+        // Disarm call controls before closing the body so an explicit caller
+        // close remains a normal stream termination even at a timeout race.
         terminationRegistration.close();
         control.close();
         try {
@@ -108,7 +114,7 @@ public final class AiControlledInputStream extends FilterInputStream {
         try {
             in.close();
         } catch (IOException ignored) {
-            // The next read reports the cancellation/deadline exception. A
+            // The next read reports the typed call-control exception. A
             // close failure must not hide the signal that initiated cleanup.
         } finally {
             closeAction.run();

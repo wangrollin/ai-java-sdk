@@ -10,11 +10,12 @@ import io.wangrollin.ai.client.AiChatClient;
 import io.wangrollin.ai.client.AiClient;
 import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiDeadlineExceededException;
+import io.wangrollin.ai.error.AiStreamIdleTimeoutException;
 
 import java.time.Duration;
 
 /**
- * Applies one end-to-end budget and an application-owned cancellation signal to a stream.
+ * Applies end-to-end, idle, and application-owned cancellation controls to a stream.
  */
 public final class CallControlExample {
     private CallControlExample() {
@@ -35,6 +36,8 @@ public final class CallControlExample {
                 .cancellationToken(cancellation.token())
                 // The total includes opening, retries, and every lazy stream read.
                 .totalTimeout(Duration.ofSeconds(45))
+                // Each provider-body read must make progress independently.
+                .streamIdleTimeout(Duration.ofSeconds(10))
                 .build();
 
         try (ChatStream stream = client.stream(ChatRequest.builder()
@@ -43,7 +46,9 @@ public final class CallControlExample {
             for (ChatDelta delta : stream) {
                 System.out.print(delta.text());
             }
-        } catch (AiCallCancelledException | AiDeadlineExceededException stopped) {
+        } catch (AiCallCancelledException
+                | AiDeadlineExceededException
+                | AiStreamIdleTimeoutException stopped) {
             System.err.println(stopped.getMessage());
         }
     }

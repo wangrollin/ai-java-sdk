@@ -15,25 +15,28 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M6 - Per-Client Concurrency Limits
+Name: M7 - Streaming Idle Timeouts
 
-Status: completed (2026-08-02)
+Status: completed (2026-08-03)
 
 Goal:
 
-- Add optional fair backpressure per `AiClient` without changing default behavior.
-- Treat queueing, retries, and lazy stream consumption as one concurrency slot and one M5-controlled
-  lifetime.
-- Let Spring Boot default and named clients choose independent limits.
+- Let callers bound a provider stream that opens successfully and then stops delivering bytes.
+- Time only active blocked reads so application processing and downstream backpressure between
+  deltas do not consume the idle budget.
+- Reuse the existing call lifetime for typed failure, response cleanup, safe events, and concurrency
+  permit release without changing default behavior.
 
 Completion criteria:
 
-- A positive builder limit bounds all Chat, Responses, and Embeddings operations; omission remains
-  unbounded.
-- Queued calls send no HTTP request and wake with the correct cancellation or deadline exception.
-- One permit covers retries and is retained by returned streams until every terminal cleanup path.
-- Spring properties bind independent limits for default and named clients.
-- Focused concurrency tests and both full-reactor verification paths pass without version or Release work.
+- A positive `AiCallOptions.streamIdleTimeout` bounds each blocked Chat and Responses body read;
+  omission preserves unlimited idle time.
+- Stalled reads raise `AiStreamIdleTimeoutException`, close the body, emit one safe failure, and
+  release an owned concurrency permit.
+- Time between reads remains uncounted, and the first of cancellation, total deadline, or idle
+  timeout preserves its distinct failure type.
+- Focused stream-control and real local HTTP tests plus both full-reactor verification paths pass
+  without version or Release work.
 
 ## M2 Audit Result
 
@@ -45,6 +48,10 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-03: Added optional per-call stream idle timeouts for Chat and Responses body reads. The
+  timer runs only during a blocked read, raises a distinct typed failure, and reuses existing stream
+  cleanup, safe lifecycle event, and concurrency-permit paths. Defaults, coordinates, and release
+  state remain unchanged.
 - 2026-08-02: Added optional fair per-client concurrency limits across Chat, Responses, Embeddings,
   retries, and streaming lifetimes. Queue waits observe per-call cancellation and total deadlines;
   Spring Boot default and named clients configure limits independently, while omission remains
@@ -151,6 +158,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   after the client invocation still needs its own cancellation policy.
 - A streaming call retains its concurrency slot until callers close or fully consume the stream;
   leaked streams can therefore hold capacity just as they can leak response bodies.
+- A stream idle timeout only runs while application code is actively reading; callers that abandon
+  a returned stream without closing it can still retain its HTTP body and concurrency slot.
 - Documentation can drift from implementation unless examples and verification commands remain part of normal Maven checks.
 - JUnit snippets in the testing guide are documentation rather than compiled test sources; the
   framework-neutral example and focused `FakeAiClientTest` coverage must remain aligned with them.
@@ -176,8 +185,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
-3. Evaluate metadata-safe concurrency queue telemetry after adoption evidence establishes which
-   wait and saturation signals applications actually need.
+3. Evaluate metadata-safe logical-call and concurrency queue telemetry after adoption evidence
+   establishes which end-to-end wait and saturation signals applications actually need.
 
 ## Long-Term Goal Review
 

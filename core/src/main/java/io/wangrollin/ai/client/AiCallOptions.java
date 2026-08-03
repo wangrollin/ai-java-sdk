@@ -11,16 +11,27 @@ import java.util.Objects;
  * per-attempt HTTP timeout.
  */
 public final class AiCallOptions {
-    private static final AiCallOptions NONE = new AiCallOptions(null, AiCancellationToken.none());
+    private static final AiCallOptions NONE = new AiCallOptions(
+            null,
+            null,
+            AiCancellationToken.none());
 
     private final Duration totalTimeout;
+    private final Duration streamIdleTimeout;
     private final AiCancellationToken cancellationToken;
 
-    private AiCallOptions(Duration totalTimeout, AiCancellationToken cancellationToken) {
+    private AiCallOptions(
+            Duration totalTimeout,
+            Duration streamIdleTimeout,
+            AiCancellationToken cancellationToken) {
         if (totalTimeout != null && (totalTimeout.isZero() || totalTimeout.isNegative())) {
             throw new IllegalArgumentException("totalTimeout must be positive");
         }
+        if (streamIdleTimeout != null && (streamIdleTimeout.isZero() || streamIdleTimeout.isNegative())) {
+            throw new IllegalArgumentException("streamIdleTimeout must be positive");
+        }
         this.totalTimeout = totalTimeout;
+        this.streamIdleTimeout = streamIdleTimeout;
         this.cancellationToken = Objects.requireNonNull(
                 cancellationToken,
                 "cancellationToken must not be null");
@@ -54,6 +65,20 @@ public final class AiCallOptions {
     }
 
     /**
+     * Returns the maximum time a consumed stream may block waiting for provider
+     * bytes, or {@code null} when blocked reads have no independent limit.
+     *
+     * <p>The timer runs only while application code is actively reading a Chat
+     * or Responses stream. Time spent processing an already delivered delta is
+     * therefore not treated as provider inactivity.
+     *
+     * @return optional stream read idle timeout
+     */
+    public Duration streamIdleTimeout() {
+        return streamIdleTimeout;
+    }
+
+    /**
      * Returns the token observed by this call.
      *
      * @return cancellation token, never {@code null}
@@ -63,7 +88,7 @@ public final class AiCallOptions {
     }
 
     boolean hasControls() {
-        return totalTimeout != null || !cancellationToken.isNone();
+        return totalTimeout != null || streamIdleTimeout != null || !cancellationToken.isNone();
     }
 
     /**
@@ -71,6 +96,7 @@ public final class AiCallOptions {
      */
     public static final class Builder {
         private Duration totalTimeout;
+        private Duration streamIdleTimeout;
         private AiCancellationToken cancellationToken = AiCancellationToken.none();
 
         private Builder() {
@@ -85,6 +111,21 @@ public final class AiCallOptions {
          */
         public Builder totalTimeout(Duration totalTimeout) {
             this.totalTimeout = Objects.requireNonNull(totalTimeout, "totalTimeout must not be null");
+            return this;
+        }
+
+        /**
+         * Limits each blocking provider-body read after a streaming response is
+         * opened. Each successful read starts a fresh budget on the next read;
+         * caller processing time between reads is not included.
+         *
+         * @param streamIdleTimeout positive maximum blocked-read duration
+         * @return this builder
+         */
+        public Builder streamIdleTimeout(Duration streamIdleTimeout) {
+            this.streamIdleTimeout = Objects.requireNonNull(
+                    streamIdleTimeout,
+                    "streamIdleTimeout must not be null");
             return this;
         }
 
@@ -107,10 +148,10 @@ public final class AiCallOptions {
          * @return immutable call options
          */
         public AiCallOptions build() {
-            if (totalTimeout == null && cancellationToken.isNone()) {
+            if (totalTimeout == null && streamIdleTimeout == null && cancellationToken.isNone()) {
                 return NONE;
             }
-            return new AiCallOptions(totalTimeout, cancellationToken);
+            return new AiCallOptions(totalTimeout, streamIdleTimeout, cancellationToken);
         }
     }
 }

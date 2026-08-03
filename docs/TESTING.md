@@ -146,8 +146,10 @@ assertThrows(AssertionError.class, fake::verifyComplete);
 ```
 
 Fake outcomes are deliberately immediate, so a positive `totalTimeout` does not manufacture a fake
-delay or consume scheduler time. Use application-owned synchronization or the SDK transport tests
-when behavior during an in-flight cancellation or blocked stream read must be exercised.
+delay or consume scheduler time. Fake streams are also in-memory fixtures rather than provider body
+reads, so `streamIdleTimeout` does not invent a stall. Use application-owned synchronization or the
+SDK transport tests when behavior during an in-flight cancellation or blocked stream read must be
+exercised.
 
 ## Test Stream Consumption Failures
 

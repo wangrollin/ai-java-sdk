@@ -62,6 +62,7 @@ The SDK now includes the first production-oriented layers around that foundation
 - [x] Provider presets for common OpenAI-compatible model services and Anthropic.
 - [x] Batch-oriented OpenAI-compatible Embeddings API with ordered vectors and token usage.
 - [x] Per-call cancellation and end-to-end timeouts across synchronous, retrying, and streaming operations.
+- [x] Per-call stream idle timeouts for stalled Chat and Responses body reads.
 - [x] Optional per-client concurrency limits with cancellation-aware backpressure.
 - [x] Compilable examples for chat, streaming, responses, tool calling, diagnostics, metrics, and tests.
 
@@ -156,10 +157,10 @@ through GitHub Releases rather than a public Maven repository. Build the tag loc
 `mvn install`, or download the release assets from GitHub when managing the jars directly, and keep
 all SDK modules on the same version.
 
-The current `main` branch additionally contains unreleased per-call cancellation, end-to-end
-timeout controls, and optional per-client concurrency limits. Its Maven coordinates intentionally
-remain unchanged for this development iteration; no newer artifact or GitHub Release has been
-published.
+The current `main` branch additionally contains unreleased per-call cancellation, end-to-end and
+stream-idle timeout controls, and optional per-client concurrency limits. Its Maven coordinates
+intentionally remain unchanged for this development iteration; no newer artifact or GitHub Release
+has been published.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for release contents and
 [`docs/UPGRADING.md`](docs/UPGRADING.md) for the `0.1.0` to `0.2.0` migration requirements.
@@ -200,6 +201,7 @@ import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiDeadlineExceededException;
+import io.wangrollin.ai.error.AiStreamIdleTimeoutException;
 import io.wangrollin.ai.chat.ChatDelta;
 import io.wangrollin.ai.chat.ChatMessage;
 import io.wangrollin.ai.chat.ChatRequest;
@@ -539,18 +541,20 @@ delay deterministic and `1.0` enables full jitter); provider-directed delays are
 Retry scheduling is exposed through the safe `AiEventListener` lifecycle without including raw
 headers or response bodies.
 
-## Call Cancellation and Total Timeouts
+## Call Cancellation and Stream Timeouts
 
 The client-level `timeout` limits each individual HTTP attempt. Use `AiCallOptions.totalTimeout(...)`
 when one business operation needs a smaller end-to-end budget across request preparation, every
 retry and retry delay, response parsing, and lazy stream consumption. Add an application-owned
 `AiCancellationToken` when request disconnects, job shutdown, or another local signal should stop
-the same work immediately.
+the same work immediately. For streaming calls, `streamIdleTimeout(...)` independently bounds each
+blocked provider-body read after the response opens.
 
 ```java
 AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
 AiCallOptions options = AiCallOptions.builder()
     .totalTimeout(Duration.ofSeconds(45))
+    .streamIdleTimeout(Duration.ofSeconds(10))
     .cancellationToken(cancellation.token())
     .build();
 
@@ -561,17 +565,22 @@ try (ChatStream stream = client.stream(ChatRequest.builder()
     for (ChatDelta delta : stream) {
         System.out.print(delta.text());
     }
-} catch (AiCallCancelledException | AiDeadlineExceededException stopped) {
+} catch (AiCallCancelledException
+        | AiDeadlineExceededException
+        | AiStreamIdleTimeoutException stopped) {
     System.err.println(stopped.getMessage());
 }
 ```
 
 Cancellation is thread-safe and idempotent. It cancels an in-flight HTTP future, wakes retry waits,
 and closes a returned stream body. A normal `ChatStream.close()` or `ResponseStream.close()` remains
-a successful caller-controlled early stop. Existing methods without `AiCallOptions` retain their
-previous behavior, and call controls are local rather than Spring Boot configuration or provider
-payload fields. Existing third-party interface implementations remain compatible; their default
-overloads reject non-empty controls until the implementation explicitly supports them.
+a successful caller-controlled early stop. The idle timer runs only while the caller is waiting for
+the next provider bytes, so time spent processing an already delivered delta does not consume that
+budget. Whichever cancellation, total deadline, or idle timeout happens first owns the failure type
+and releases the response body and any concurrency slot. Existing methods without `AiCallOptions`
+retain their previous behavior, and call controls are local rather than Spring Boot configuration or
+provider payload fields. Existing third-party interface implementations remain compatible; their
+default overloads reject non-empty controls until the implementation explicitly supports them.
 
 ## Client Concurrency Limits
 
@@ -959,7 +968,7 @@ Small, compilable examples live in `core/src/examples/java/io/wangrollin/ai/exam
 
 - `BasicChatExample` sends a synchronous chat request.
 - `StreamingChatExample` consumes incremental streaming deltas.
-- `CallControlExample` applies cancellation and an end-to-end timeout to a stream.
+- `CallControlExample` applies cancellation, end-to-end timeout, and blocked-read idle timeout to a stream.
 - `ResponsesExample` sends text, structured-output, image-input, and streaming Responses API requests.
 - `ToolCallingExample` shows provider tool-call plumbing while application code executes the tool.
 - `MetricsListenerExample` collects safe request metrics from lifecycle events.

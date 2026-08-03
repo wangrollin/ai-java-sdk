@@ -21,7 +21,7 @@ public interface AiResponseClient {
     ResponseResult respond(ResponseRequest request);
 
     /**
-     * Sends a Responses API request with call-level cancellation and deadline controls.
+     * Sends a Responses API request with local call controls.
      *
      * @param request response request to send
      * @param options local execution controls
@@ -44,8 +44,8 @@ public interface AiResponseClient {
     ResponseStream streamResponse(ResponseRequest request);
 
     /**
-     * Opens a Responses API stream with controls that remain active until the
-     * stream is completed or closed.
+     * Opens a Responses API stream with cancellation, total-timeout, and
+     * blocked-read idle controls until the stream is completed or closed.
      *
      * @param request response request to send
      * @param options local execution controls

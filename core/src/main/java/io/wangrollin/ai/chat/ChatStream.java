@@ -176,7 +176,7 @@ public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
             throw exception;
         } catch (AiException e) {
             // Controlled response bodies use SDK exceptions to preserve the
-            // distinction between caller cancellation and a total deadline.
+            // distinction among cancellation, total deadline, and stream idle timeout.
             closeAfterFailure(e);
             failureListener.accept(e);
             throw e;

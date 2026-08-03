@@ -7,6 +7,9 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- Per-call stream idle timeouts that bound each blocked Chat or Responses body
+  read, close stalled streams, preserve caller processing time between deltas,
+  and report a distinct `AiStreamIdleTimeoutException` through safe lifecycle events.
 - Optional fair per-client concurrency limits across Chat, Responses, Embeddings, retries, and full
   streaming lifetimes, with cancellation- and deadline-aware queue waits and independent Spring
   Boot configuration for default and named clients.

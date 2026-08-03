@@ -26,19 +26,28 @@ class AiCallOptionsTest {
         assertSame(AiCallOptions.none(), AiCallOptions.builder().build());
         assertSame(AiCancellationToken.none(), AiCallOptions.none().cancellationToken());
         assertEquals(null, AiCallOptions.none().totalTimeout());
+        assertEquals(null, AiCallOptions.none().streamIdleTimeout());
 
         AiCancellationTokenSource source = new AiCancellationTokenSource();
         AiCallOptions options = AiCallOptions.builder()
                 .totalTimeout(Duration.ofSeconds(2))
+                .streamIdleTimeout(Duration.ofSeconds(1))
                 .cancellationToken(source.token())
                 .build();
 
         assertEquals(Duration.ofSeconds(2), options.totalTimeout());
+        assertEquals(Duration.ofSeconds(1), options.streamIdleTimeout());
         assertSame(source.token(), options.cancellationToken());
         assertThrows(IllegalArgumentException.class, () ->
                 AiCallOptions.builder().totalTimeout(Duration.ZERO).build());
         assertThrows(IllegalArgumentException.class, () ->
                 AiCallOptions.builder().totalTimeout(Duration.ofSeconds(-1)).build());
+        assertThrows(IllegalArgumentException.class, () ->
+                AiCallOptions.builder().streamIdleTimeout(Duration.ZERO).build());
+        assertThrows(IllegalArgumentException.class, () ->
+                AiCallOptions.builder().streamIdleTimeout(Duration.ofSeconds(-1)).build());
+        assertThrows(NullPointerException.class, () ->
+                AiCallOptions.builder().streamIdleTimeout(null));
         assertThrows(NullPointerException.class, () ->
                 AiCallOptions.builder().cancellationToken(null));
     }
