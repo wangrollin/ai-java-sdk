@@ -115,6 +115,30 @@ class LoggingAiEventListenerTest {
     }
 
     @Test
+    void logsOneSafeLogicalCallSummaryAtItsOutcomeLevel() {
+        RecordingLogger logger = new RecordingLogger();
+        LoggingAiEventListener listener = LoggingAiEventListener.create(logger);
+
+        listener.callCompleted(new AiCallEvent(
+                "response.stream",
+                true,
+                AiCallOutcome.DEADLINE_EXCEEDED,
+                Duration.ofMillis(750),
+                Duration.ofMillis(125),
+                true));
+
+        LoggedEntry entry = logger.entries.get(0);
+        assertEquals(Level.WARNING, entry.level());
+        assertTrue(entry.message().contains("event=ai.call.completed"));
+        assertTrue(entry.message().contains("outcome=DEADLINE_EXCEEDED"));
+        assertTrue(entry.message().contains("durationMs=750"));
+        assertTrue(entry.message().contains("queued=true"));
+        assertTrue(entry.message().contains("queueDurationMs=125"));
+        assertFalse(entry.message().contains("model="));
+        assertFalse(entry.message().contains("path="));
+    }
+
+    @Test
     void canDisableStartedEventsAndCustomizeLevels() {
         RecordingLogger logger = new RecordingLogger();
         LoggingAiEventListener listener = LoggingAiEventListener.builder()

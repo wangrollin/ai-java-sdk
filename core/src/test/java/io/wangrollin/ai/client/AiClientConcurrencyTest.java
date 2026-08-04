@@ -7,6 +7,9 @@ import io.wangrollin.ai.chat.ChatRequest;
 import io.wangrollin.ai.chat.ChatResponse;
 import io.wangrollin.ai.chat.ChatStream;
 import io.wangrollin.ai.error.AiDeadlineExceededException;
+import io.wangrollin.ai.event.AiCallEvent;
+import io.wangrollin.ai.event.AiCallOutcome;
+import io.wangrollin.ai.event.AiEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +17,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,6 +41,7 @@ class AiClientConcurrencyTest {
         AtomicInteger requests = new AtomicInteger();
         CountDownLatch streamStarted = new CountDownLatch(1);
         CountDownLatch finishStream = new CountDownLatch(1);
+        RecordingCallListener listener = new RecordingCallListener();
         startServer(exchange -> {
             if (requests.incrementAndGet() == 1) {
                 startBlockingStream(exchange, streamStarted, finishStream);
@@ -44,7 +49,10 @@ class AiClientConcurrencyTest {
             }
             respond(exchange, "ok after close");
         });
-        AiClient client = clientBuilder().maxConcurrentCalls(1).build();
+        AiClient client = clientBuilder()
+                .maxConcurrentCalls(1)
+                .eventListener(listener)
+                .build();
         ChatRequest request = ChatRequest.builder().message(ChatMessage.user("hello")).build();
 
         try (ChatStream ignored = client.stream(request)) {
@@ -55,6 +63,13 @@ class AiClientConcurrencyTest {
 
             assertThrows(AiDeadlineExceededException.class, () -> client.chat(request, queuedOptions));
             assertEquals(1, requests.get());
+            AiCallEvent queuedCall = listener.calls.stream()
+                    .filter(event -> event.outcome() == AiCallOutcome.DEADLINE_EXCEEDED)
+                    .findFirst()
+                    .orElseThrow();
+            assertTrue(queuedCall.queued());
+            assertTrue(queuedCall.queueDuration().compareTo(Duration.ZERO) > 0);
+            assertTrue(queuedCall.duration().compareTo(queuedCall.queueDuration()) >= 0);
         } finally {
             finishStream.countDown();
         }
@@ -128,5 +143,14 @@ class AiClientConcurrencyTest {
     @FunctionalInterface
     private interface ExchangeHandler {
         void handle(HttpExchange exchange) throws IOException, InterruptedException;
+    }
+
+    private static final class RecordingCallListener implements AiEventListener {
+        private final CopyOnWriteArrayList<AiCallEvent> calls = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void callCompleted(AiCallEvent event) {
+            calls.add(event);
+        }
     }
 }

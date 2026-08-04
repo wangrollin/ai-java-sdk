@@ -127,6 +127,10 @@ class AiEventListenerTest {
         assertEquals("HTTP status 503", listener.failed.get(0).message());
         assertEquals(1, listener.succeeded.size());
         assertEquals(2, listener.succeeded.get(0).attempt());
+        assertEquals(1, listener.calls.size());
+        assertEquals(AiCallOutcome.SUCCEEDED, listener.calls.get(0).outcome());
+        assertEquals("chat", listener.calls.get(0).operation());
+        assertFalse(listener.calls.get(0).queued());
     }
 
     @Test
@@ -212,6 +216,7 @@ class AiEventListenerTest {
         assertNull(listener.failed.get(0).statusCode());
         assertEquals(AiException.class.getName(), listener.failed.get(0).exceptionType());
         assertTrue(listener.failed.get(0).message().contains("Failed to send chat request"));
+        assertEquals(AiCallOutcome.FAILED, listener.calls.get(0).outcome());
     }
 
     @Test
@@ -237,6 +242,8 @@ class AiEventListenerTest {
         assertEquals(1, listener.failed.size());
         assertEquals(200, listener.failed.get(0).statusCode());
         assertTrue(listener.failed.get(0).message().contains("Failed to parse chat stream event"));
+        assertEquals(1, listener.calls.size());
+        assertEquals(AiCallOutcome.FAILED, listener.calls.get(0).outcome());
     }
 
     @Test
@@ -269,6 +276,9 @@ class AiEventListenerTest {
         assertEquals(1, listener.succeeded.size());
         assertEquals("stream", listener.succeeded.get(0).operation());
         assertTrue(listener.failed.isEmpty());
+        assertEquals(1, listener.calls.size());
+        assertEquals(AiCallOutcome.SUCCEEDED, listener.calls.get(0).outcome());
+        assertEquals("chat.stream", listener.calls.get(0).operation());
     }
 
     @Test
@@ -297,6 +307,8 @@ class AiEventListenerTest {
 
             assertThrows(AiCallCancelledException.class, () -> stream.iterator().hasNext());
             assertEquals(1, listener.failed.size());
+            assertEquals(1, listener.calls.size());
+            assertEquals(AiCallOutcome.CANCELLED, listener.calls.get(0).outcome());
         }
     }
 
@@ -459,6 +471,7 @@ class AiEventListenerTest {
         private final List<AiRequestEvent> started = new ArrayList<>();
         private final List<AiResponseEvent> succeeded = new ArrayList<>();
         private final List<AiFailureEvent> failed = new ArrayList<>();
+        private final List<AiCallEvent> calls = new ArrayList<>();
         private final CountDownLatch failureObserved = new CountDownLatch(1);
 
         @Override
@@ -475,6 +488,11 @@ class AiEventListenerTest {
         public void requestFailed(AiFailureEvent event) {
             failed.add(event);
             failureObserved.countDown();
+        }
+
+        @Override
+        public void callCompleted(AiCallEvent event) {
+            calls.add(event);
         }
 
         private boolean awaitFailure() throws InterruptedException {

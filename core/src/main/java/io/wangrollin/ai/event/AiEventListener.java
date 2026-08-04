@@ -49,4 +49,14 @@ public interface AiEventListener {
      */
     default void requestRetryScheduled(AiRetryEvent event) {
     }
+
+    /**
+     * Called once when a complete logical SDK call ends. The duration covers
+     * concurrency queueing, every HTTP attempt and retry delay, parsing, and a
+     * returned stream's lifetime.
+     *
+     * @param event safe logical-call metadata
+     */
+    default void callCompleted(AiCallEvent event) {
+    }
 }

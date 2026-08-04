@@ -15,28 +15,28 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M7 - Streaming Idle Timeouts
+Name: M8 - Logical Call and Queue Telemetry
 
-Status: completed (2026-08-03)
+Status: completed (2026-08-04)
 
 Goal:
 
-- Let callers bound a provider stream that opens successfully and then stops delivering bytes.
-- Time only active blocked reads so application processing and downstream backpressure between
-  deltas do not consume the idle budget.
-- Reuse the existing call lifetime for typed failure, response cleanup, safe events, and concurrency
-  permit release without changing default behavior.
+- Emit one provider-neutral terminal signal for each application-visible SDK call across queueing,
+  retries, parsing, and returned-stream use.
+- Expose actual concurrency wait time and bounded terminal outcomes without sensitive or
+  high-cardinality identifiers.
+- Extend every existing telemetry integration while preserving attempt-level events and default
+  client behavior.
 
 Completion criteria:
 
-- A positive `AiCallOptions.streamIdleTimeout` bounds each blocked Chat and Responses body read;
-  omission preserves unlimited idle time.
-- Stalled reads raise `AiStreamIdleTimeoutException`, close the body, emit one safe failure, and
-  release an owned concurrency permit.
-- Time between reads remains uncounted, and the first of cancellation, total deadline, or idle
-  timeout preserves its distinct failure type.
-- Focused stream-control and real local HTTP tests plus both full-reactor verification paths pass
-  without version or Release work.
+- Chat, Responses, and Embeddings emit exactly one `AiCallEvent` per logical call, including calls
+  that expire in the concurrency queue and streams that close or fail during lazy consumption.
+- Event fields remain limited to bounded operation, stream flag, outcome, total duration, queued
+  flag, and queue duration; no provider or payload identifiers are introduced.
+- Logging, in-memory metrics, Micrometer, and OpenTelemetry expose the same completion semantics and
+  actual queue-wait signal.
+- Focused tests and both full-reactor verification paths pass without version or Release work.
 
 ## M2 Audit Result
 
@@ -48,6 +48,10 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-04: Added one metadata-safe logical-call completion event across Chat, Responses, and
+  Embeddings queueing, retries, parsing, and full stream lifetimes. Bounded outcomes and actual
+  concurrency wait durations now feed logging, in-memory snapshots, Micrometer, and OpenTelemetry
+  without provider identifiers, payload data, version changes, or Release work.
 - 2026-08-03: Added optional per-call stream idle timeouts for Chat and Responses body reads. The
   timer runs only during a blocked read, raises a distinct typed failure, and reuses existing stream
   cleanup, safe lifecycle event, and concurrency-permit paths. Defaults, coordinates, and release
@@ -160,6 +164,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   leaked streams can therefore hold capacity just as they can leak response bodies.
 - A stream idle timeout only runs while application code is actively reading; callers that abandon
   a returned stream without closing it can still retain its HTTP body and concurrency slot.
+- Logical-call telemetry is terminal rather than a live gauge; an abandoned unclosed stream cannot
+  emit its completion or expose a current queue-depth snapshot.
 - Documentation can drift from implementation unless examples and verification commands remain part of normal Maven checks.
 - JUnit snippets in the testing guide are documentation rather than compiled test sources; the
   framework-neutral example and focused `FakeAiClientTest` coverage must remain aligned with them.
@@ -185,8 +191,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
-3. Evaluate metadata-safe logical-call and concurrency queue telemetry after adoption evidence
-   establishes which end-to-end wait and saturation signals applications actually need.
+3. Collect adoption evidence before adding live concurrency gauges, call identifiers, or additional
+   logical-call dimensions beyond the bounded completion signal.
 
 ## Long-Term Goal Review
 

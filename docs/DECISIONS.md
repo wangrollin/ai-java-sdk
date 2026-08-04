@@ -504,3 +504,29 @@ Implications:
   response bodies, cancellation registrations, safe failure events, and M6 permits are released.
 - Calls without the option retain unlimited stream idle time, fake streams remain immediate, and no
   coordinate, tag, Release, or provider payload changes are introduced.
+
+## 2026-08-04 - Emit One Terminal Event Per Logical Call
+
+Decision: Add one metadata-safe terminal event for each HTTP-backed SDK call and derive queue
+saturation from actual wait count and duration. Do not add a live queue gauge, correlation ID,
+client name, model, endpoint, or provider payload field.
+
+Context:
+
+- Attempt events deliberately count retries separately and finish when a streaming response opens,
+  so they cannot express application-visible end-to-end latency or a stream's retained capacity.
+- A live active/queued gauge would require additional polling and identity semantics and can race
+  with the fair admission lock, while an observed wait directly answers whether capacity saturated.
+- Logical-call telemetry must remain useful for a call that expires before its first HTTP attempt
+  and for a stream that ends long after its opening attempt succeeded.
+
+Implications:
+
+- `AiCallEvent` contains only a bounded SDK operation, stream flag, fixed outcome, total duration,
+  queued flag, and queue duration; attempt events remain unchanged and available for HTTP analysis.
+- A normal return, stream EOF, or caller-controlled early close succeeds. Provider or parsing
+  failures, cancellation, total deadlines, and idle timeouts retain bounded terminal categories.
+- Micrometer records one logical-call timer and a queue timer only for actual waits; OpenTelemetry
+  reconstructs one terminal logical span without model, URL, path, status, or diagnostic text.
+- Abandoned streams intentionally remain visible as a resource-management risk rather than being
+  reported as completed, and this unreleased work changes no coordinates, tags, or Releases.

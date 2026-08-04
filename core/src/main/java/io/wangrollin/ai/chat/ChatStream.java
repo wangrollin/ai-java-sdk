@@ -171,14 +171,12 @@ public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
             return null;
         } catch (IOException e) {
             AiException exception = new AiException("Failed to read chat stream", e);
-            closeAfterFailure(exception);
-            failureListener.accept(exception);
+            reportAndClose(exception);
             throw exception;
         } catch (AiException e) {
             // Controlled response bodies use SDK exceptions to preserve the
             // distinction among cancellation, total deadline, and stream idle timeout.
-            closeAfterFailure(e);
-            failureListener.accept(e);
+            reportAndClose(e);
             throw e;
         }
     }
@@ -201,6 +199,16 @@ public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
 
     private ChatDelta parseDelta(String event, String data) {
         return deltaParser.apply(event, data);
+    }
+
+    private void reportAndClose(AiException failure) {
+        try {
+            // Notify before close so transport-owned listeners can classify
+            // the logical call, while finally still guarantees body cleanup.
+            failureListener.accept(failure);
+        } finally {
+            closeAfterFailure(failure);
+        }
     }
 
     private void closeAfterFailure(AiException original) {

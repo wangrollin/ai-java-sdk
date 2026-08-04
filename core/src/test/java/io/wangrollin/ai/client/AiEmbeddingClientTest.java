@@ -12,6 +12,8 @@ import io.wangrollin.ai.embedding.EmbeddingRequest;
 import io.wangrollin.ai.embedding.EmbeddingResult;
 import io.wangrollin.ai.embedding.EmbeddingUsage;
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.event.AiCallEvent;
+import io.wangrollin.ai.event.AiCallOutcome;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiResponseEvent;
 import org.junit.jupiter.api.AfterEach;
@@ -182,6 +184,7 @@ class AiEmbeddingClientTest {
     @Test
     void emitsMetadataOnlyEmbeddingLifecycleEvent() throws Exception {
         AtomicReference<AiResponseEvent> succeeded = new AtomicReference<>();
+        AtomicReference<AiCallEvent> completed = new AtomicReference<>();
         startServer(exchange -> respond(exchange, 200, """
                 {
                   "model":"provider-model",
@@ -198,6 +201,11 @@ class AiEmbeddingClientTest {
                     public void requestSucceeded(AiResponseEvent event) {
                         succeeded.set(event);
                     }
+
+                    @Override
+                    public void callCompleted(AiCallEvent event) {
+                        completed.set(event);
+                    }
                 })
                 .build();
 
@@ -207,6 +215,9 @@ class AiEmbeddingClientTest {
         assertEquals("provider-model", succeeded.get().model());
         assertEquals(2, succeeded.get().usage().promptTokens());
         assertEquals(0, succeeded.get().usage().completionTokens());
+        assertEquals("embeddings", completed.get().operation());
+        assertEquals(AiCallOutcome.SUCCEEDED, completed.get().outcome());
+        assertFalse(completed.get().queued());
     }
 
     private AiClient testClient(AiPayloadDiagnosticsListener diagnostics) {

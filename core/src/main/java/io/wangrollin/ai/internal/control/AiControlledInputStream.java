@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Response body that closes its delegate when a call is cancelled or times out.
@@ -18,6 +19,7 @@ public final class AiControlledInputStream extends FilterInputStream {
     private final AiCallControl control;
     private final String requestDescription;
     private final Runnable closeAction;
+    private final Consumer<IOException> completionListener;
     private final AiCallControl.Registration terminationRegistration;
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -33,6 +35,7 @@ public final class AiControlledInputStream extends FilterInputStream {
             AiCallControl control,
             String requestDescription) {
         this(inputStream, control, requestDescription, () -> {
+        }, failure -> {
         });
     }
 
@@ -50,12 +53,36 @@ public final class AiControlledInputStream extends FilterInputStream {
             AiCallControl control,
             String requestDescription,
             Runnable closeAction) {
+        this(inputStream, control, requestDescription, closeAction, failure -> {
+        });
+    }
+
+    /**
+     * Wraps a streaming body with separate always-run cleanup and explicit-close
+     * completion callbacks. Control-driven cleanup deliberately skips the
+     * completion callback because later termination observers own its outcome.
+     *
+     * @param inputStream provider response body
+     * @param control active call control
+     * @param requestDescription capitalized operation description
+     * @param closeAction resource release action that always runs
+     * @param completionListener explicit-close result; {@code null} means success
+     */
+    public AiControlledInputStream(
+            InputStream inputStream,
+            AiCallControl control,
+            String requestDescription,
+            Runnable closeAction,
+            Consumer<IOException> completionListener) {
         super(Objects.requireNonNull(inputStream, "inputStream must not be null"));
         this.control = Objects.requireNonNull(control, "control must not be null");
         this.requestDescription = Objects.requireNonNull(
                 requestDescription,
                 "requestDescription must not be null");
         this.closeAction = Objects.requireNonNull(closeAction, "closeAction must not be null");
+        this.completionListener = Objects.requireNonNull(
+                completionListener,
+                "completionListener must not be null");
         this.terminationRegistration = control.onTermination(this::closeAfterTermination);
     }
 
@@ -103,10 +130,14 @@ public final class AiControlledInputStream extends FilterInputStream {
         // close remains a normal stream termination even at a timeout race.
         terminationRegistration.close();
         control.close();
+        IOException failure = null;
         try {
             super.close();
+        } catch (IOException closeFailure) {
+            failure = closeFailure;
+            throw closeFailure;
         } finally {
-            closeAction.run();
+            completeClose(failure);
         }
     }
 
@@ -118,6 +149,14 @@ public final class AiControlledInputStream extends FilterInputStream {
             // close failure must not hide the signal that initiated cleanup.
         } finally {
             closeAction.run();
+        }
+    }
+
+    private void completeClose(IOException failure) {
+        try {
+            closeAction.run();
+        } finally {
+            completionListener.accept(failure);
         }
     }
 

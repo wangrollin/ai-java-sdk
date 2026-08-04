@@ -63,6 +63,13 @@ class InMemoryAiMetricsListenerTest {
                 Duration.ofMillis(75),
                 "stop",
                 new ChatUsage(3, 4, 7)));
+        listener.callCompleted(new AiCallEvent(
+                "chat",
+                false,
+                AiCallOutcome.SUCCEEDED,
+                Duration.ofMillis(160),
+                Duration.ofMillis(10),
+                true));
 
         AiMetricsSnapshot snapshot = listener.snapshot();
 
@@ -84,6 +91,13 @@ class InMemoryAiMetricsListenerTest {
         assertEquals(1, snapshot.retryScheduledCount());
         assertEquals(Duration.ofMillis(50), snapshot.totalRetryDelay());
         assertEquals(1, snapshot.retriesByDelaySource().get(RetryDelaySource.EXPONENTIAL_BACKOFF));
+        assertEquals(1, snapshot.logicalCallCount());
+        assertEquals(0, snapshot.failedLogicalCallCount());
+        assertEquals(1, snapshot.queuedLogicalCallCount());
+        assertEquals(Duration.ofMillis(160), snapshot.totalLogicalCallDuration());
+        assertEquals(Duration.ofMillis(10), snapshot.totalQueueDuration());
+        assertEquals(1, snapshot.logicalCallsByOperation().get("chat"));
+        assertEquals(1, snapshot.logicalCallsByOutcome().get(AiCallOutcome.SUCCEEDED));
 
         assertThrows(UnsupportedOperationException.class, () -> snapshot.startedByOperation().put("stream", 1L));
     }
@@ -98,6 +112,13 @@ class InMemoryAiMetricsListenerTest {
                 "/chat/completions",
                 true,
                 1));
+        listener.callCompleted(new AiCallEvent(
+                "chat.stream",
+                true,
+                AiCallOutcome.CANCELLED,
+                Duration.ofMillis(5),
+                Duration.ZERO,
+                false));
 
         listener.reset();
 
@@ -108,6 +129,8 @@ class InMemoryAiMetricsListenerTest {
         assertEquals(0, snapshot.retryScheduledCount());
         assertEquals(Duration.ZERO, snapshot.totalRetryDelay());
         assertEquals(Duration.ZERO, snapshot.totalDuration());
+        assertEquals(0, snapshot.logicalCallCount());
+        assertEquals(Duration.ZERO, snapshot.totalLogicalCallDuration());
         assertEquals(0, snapshot.startedByOperation().size());
     }
 }

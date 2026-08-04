@@ -3,7 +3,10 @@ package io.wangrollin.ai.micrometer;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import io.wangrollin.ai.chat.ChatUsage;
+import io.wangrollin.ai.event.AiCallEvent;
+import io.wangrollin.ai.event.AiCallOutcome;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
@@ -139,6 +142,34 @@ class MicrometerAiEventListenerTest {
                 .tag("exception.type", "transport")
                 .counter()
                 .count());
+    }
+
+    @Test
+    void recordsLogicalCallAndActualQueueDurationsWithBoundedTags() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        MicrometerAiEventListener listener = MicrometerAiEventListener.create(registry);
+
+        listener.callCompleted(new AiCallEvent(
+                "chat.stream",
+                true,
+                AiCallOutcome.DEADLINE_EXCEEDED,
+                Duration.ofMillis(600),
+                Duration.ofMillis(125),
+                true));
+
+        Timer callTimer = registry.get("ai.sdk.calls.duration")
+                .tag("operation", "chat.stream")
+                .tag("stream", "true")
+                .tag("outcome", "DEADLINE_EXCEEDED")
+                .timer();
+        Timer queueTimer = registry.get("ai.sdk.calls.queue.duration")
+                .tag("operation", "chat.stream")
+                .tag("outcome", "DEADLINE_EXCEEDED")
+                .timer();
+        assertEquals(1, callTimer.count());
+        assertEquals(600, callTimer.totalTime(java.util.concurrent.TimeUnit.MILLISECONDS));
+        assertEquals(1, queueTimer.count());
+        assertEquals(125, queueTimer.totalTime(java.util.concurrent.TimeUnit.MILLISECONDS));
     }
 
     @Test

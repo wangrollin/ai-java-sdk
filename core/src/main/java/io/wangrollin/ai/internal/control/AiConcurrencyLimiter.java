@@ -59,8 +59,14 @@ public final class AiConcurrencyLimiter {
      * @return ownership handle for the acquired slot
      */
     public Permit acquire(AiCallControl control, String requestDescription) {
+        return acquire(control, requestDescription, () -> {
+        });
+    }
+
+    Permit acquire(AiCallControl control, String requestDescription, Runnable queuedAction) {
         Objects.requireNonNull(control, "control must not be null");
         Objects.requireNonNull(requestDescription, "requestDescription must not be null");
+        Objects.requireNonNull(queuedAction, "queuedAction must not be null");
         control.throwIfStopped(requestDescription);
         if (limit == null) {
             return NOOP_PERMIT;
@@ -71,7 +77,14 @@ public final class AiConcurrencyLimiter {
         try (AiCallControl.Registration ignored = control.onTermination(this::signalWaiters)) {
             lock.lockInterruptibly();
             try {
+                boolean queued = false;
                 while (activeCalls >= limit) {
+                    if (!queued) {
+                        queued = true;
+                        // Notify once while holding the admission lock so the
+                        // tracker cannot miss a short saturation interval.
+                        queuedAction.run();
+                    }
                     control.throwIfStopped(requestDescription);
                     permitAvailable.await();
                 }

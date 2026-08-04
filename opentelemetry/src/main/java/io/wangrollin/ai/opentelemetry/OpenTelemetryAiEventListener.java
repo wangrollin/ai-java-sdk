@@ -5,6 +5,8 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanBuilder;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
+import io.wangrollin.ai.event.AiCallEvent;
+import io.wangrollin.ai.event.AiCallOutcome;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
@@ -39,6 +41,9 @@ public final class OpenTelemetryAiEventListener implements AiEventListener {
     private static final String ATTRIBUTE_NEXT_ATTEMPT = "ai.retry.next_attempt";
     private static final String ATTRIBUTE_RETRY_DELAY_MS = "ai.retry.delay_ms";
     private static final String ATTRIBUTE_RETRY_DELAY_SOURCE = "ai.retry.delay_source";
+    private static final String ATTRIBUTE_OUTCOME = "ai.outcome";
+    private static final String ATTRIBUTE_QUEUED = "ai.queued";
+    private static final String ATTRIBUTE_QUEUE_DURATION_MS = "ai.queue.duration_ms";
 
     private final Tracer tracer;
 
@@ -151,6 +156,26 @@ public final class OpenTelemetryAiEventListener implements AiEventListener {
             span.setStatus(StatusCode.OK);
         } finally {
             span.end(epochNanos, TimeUnit.NANOSECONDS);
+        }
+    }
+
+    @Override
+    public void callCompleted(AiCallEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        long endEpochNanos = currentEpochNanos();
+        Span span = spanBuilder("call." + event.operation(), event.duration(), endEpochNanos)
+                .setAttribute(ATTRIBUTE_OPERATION, event.operation())
+                .setAttribute(ATTRIBUTE_STREAM, event.stream())
+                .setAttribute(ATTRIBUTE_OUTCOME, event.outcome().name())
+                .setAttribute(ATTRIBUTE_QUEUED, event.queued())
+                .setAttribute(ATTRIBUTE_QUEUE_DURATION_MS, event.queueDuration().toMillis())
+                .startSpan();
+        try {
+            span.setStatus(event.outcome() == AiCallOutcome.SUCCEEDED
+                    ? StatusCode.OK
+                    : StatusCode.ERROR);
+        } finally {
+            span.end(endEpochNanos, TimeUnit.NANOSECONDS);
         }
     }
 

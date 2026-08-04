@@ -7,6 +7,9 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- One metadata-safe logical-call completion event across queueing, retries, parsing, and full stream
+  lifetimes, with bounded outcomes and concurrency wait duration in logging, in-memory metrics,
+  Micrometer, and OpenTelemetry integrations.
 - Per-call stream idle timeouts that bound each blocked Chat or Responses body
   read, close stalled streams, preserve caller processing time between deltas,
   and report a distinct `AiStreamIdleTimeoutException` through safe lifecycle events.

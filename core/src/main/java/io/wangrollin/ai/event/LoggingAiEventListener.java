@@ -134,6 +134,23 @@ public final class LoggingAiEventListener implements AiEventListener {
                 .toString());
     }
 
+    @Override
+    public void callCompleted(AiCallEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        Level level = event.outcome() == AiCallOutcome.SUCCEEDED ? succeededLevel : failedLevel;
+        if (!logger.isLoggable(level)) {
+            return;
+        }
+        log(level, fields("ai.call.completed")
+                .add("operation=" + event.operation())
+                .add("stream=" + event.stream())
+                .add("outcome=" + event.outcome())
+                .add("durationMs=" + millis(event.duration()))
+                .add("queued=" + event.queued())
+                .add("queueDurationMs=" + millis(event.queueDuration()))
+                .toString());
+    }
+
     private void log(Level level, String message) {
         logger.log(level, message);
     }

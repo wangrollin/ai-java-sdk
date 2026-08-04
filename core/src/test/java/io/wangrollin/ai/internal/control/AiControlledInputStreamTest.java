@@ -166,6 +166,34 @@ class AiControlledInputStreamTest {
     }
 
     @Test
+    void explicitCloseReportsDelegateFailureAfterAlwaysRunCleanup() {
+        AiCallControl control = AiCallControl.start(AiCallOptions.none());
+        List<String> order = new ArrayList<>();
+        List<IOException> completionFailures = new ArrayList<>();
+        InputStream failingBody = new ByteArrayInputStream(new byte[0]) {
+            @Override
+            public void close() throws IOException {
+                throw new IOException("close failed");
+            }
+        };
+        AiControlledInputStream stream = new AiControlledInputStream(
+                failingBody,
+                control,
+                "Streaming chat request",
+                () -> order.add("cleanup"),
+                failure -> {
+                    order.add("completion");
+                    completionFailures.add(failure);
+                });
+
+        IOException failure = assertThrows(IOException.class, stream::close);
+
+        assertEquals("close failed", failure.getMessage());
+        assertEquals(List.of("cleanup", "completion"), order);
+        assertEquals(List.of(failure), completionFailures);
+    }
+
+    @Test
     void cancellationRemainsVisibleWhenClosingDelegateReturnsEndOfStream() throws Exception {
         AiCancellationTokenSource cancellation = new AiCancellationTokenSource();
         AiCallOptions options = AiCallOptions.builder()

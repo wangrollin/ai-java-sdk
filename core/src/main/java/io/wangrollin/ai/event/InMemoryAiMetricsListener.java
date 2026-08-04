@@ -26,6 +26,11 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
     private long totalTokens;
     private long retryScheduledCount;
     private Duration totalRetryDelay = Duration.ZERO;
+    private long logicalCallCount;
+    private long failedLogicalCallCount;
+    private long queuedLogicalCallCount;
+    private Duration totalLogicalCallDuration = Duration.ZERO;
+    private Duration totalQueueDuration = Duration.ZERO;
     private final Map<String, Long> startedByOperation = new HashMap<>();
     private final Map<String, Long> succeededByOperation = new HashMap<>();
     private final Map<String, Long> failedByOperation = new HashMap<>();
@@ -33,6 +38,8 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
     private final Map<Integer, Long> terminalByStatusCode = new HashMap<>();
     private final Map<String, Long> failuresByExceptionType = new HashMap<>();
     private final Map<RetryDelaySource, Long> retriesByDelaySource = new HashMap<>();
+    private final Map<String, Long> logicalCallsByOperation = new HashMap<>();
+    private final Map<AiCallOutcome, Long> logicalCallsByOutcome = new HashMap<>();
 
     /**
      * Creates an empty in-memory metrics listener.
@@ -82,6 +89,22 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
         increment(retriesByDelaySource, event.delaySource());
     }
 
+    @Override
+    public synchronized void callCompleted(AiCallEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        logicalCallCount++;
+        if (event.outcome() != AiCallOutcome.SUCCEEDED) {
+            failedLogicalCallCount++;
+        }
+        if (event.queued()) {
+            queuedLogicalCallCount++;
+        }
+        totalLogicalCallDuration = totalLogicalCallDuration.plus(event.duration());
+        totalQueueDuration = totalQueueDuration.plus(event.queueDuration());
+        increment(logicalCallsByOperation, event.operation());
+        increment(logicalCallsByOutcome, event.outcome());
+    }
+
     /**
      * Returns an immutable point-in-time snapshot of all collected metrics.
      *
@@ -104,7 +127,14 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
                 failuresByExceptionType,
                 retryScheduledCount,
                 totalRetryDelay,
-                retriesByDelaySource);
+                retriesByDelaySource,
+                logicalCallCount,
+                failedLogicalCallCount,
+                queuedLogicalCallCount,
+                totalLogicalCallDuration,
+                totalQueueDuration,
+                logicalCallsByOperation,
+                logicalCallsByOutcome);
     }
 
     /**
@@ -121,6 +151,11 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
         totalTokens = 0;
         retryScheduledCount = 0;
         totalRetryDelay = Duration.ZERO;
+        logicalCallCount = 0;
+        failedLogicalCallCount = 0;
+        queuedLogicalCallCount = 0;
+        totalLogicalCallDuration = Duration.ZERO;
+        totalQueueDuration = Duration.ZERO;
         startedByOperation.clear();
         succeededByOperation.clear();
         failedByOperation.clear();
@@ -128,6 +163,8 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
         terminalByStatusCode.clear();
         failuresByExceptionType.clear();
         retriesByDelaySource.clear();
+        logicalCallsByOperation.clear();
+        logicalCallsByOutcome.clear();
     }
 
     private void addUsage(ChatUsage usage) {

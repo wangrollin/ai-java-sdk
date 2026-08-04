@@ -182,6 +182,30 @@ Outcome:
 - Focused control and real local HTTP tests cover blocked reads, caller processing gaps, cleanup,
   and safe event emission without changing coordinates or publishing a Release.
 
+## M8 - Logical Call and Queue Telemetry
+
+Status: completed (2026-08-04)
+
+Intent:
+
+- Expose one end-to-end signal for an application-visible SDK call instead of requiring operators
+  to reconstruct it from a variable number of HTTP attempt events.
+- Make concurrency saturation observable through actual queue wait count and duration without a
+  polling API, live gauge, client identifier, or provider-specific routing policy.
+- Preserve conservative cardinality and redaction across dependency-free logging and metrics,
+  Micrometer, and OpenTelemetry.
+
+Outcome:
+
+- `AiEventListener.callCompleted(...)` emits one `AiCallEvent` for Chat, Responses, and Embeddings,
+  covering admission, retries, parsing, and complete returned-stream lifetimes.
+- Fixed outcomes distinguish success, ordinary failure, cancellation, total deadline, and stream
+  idle timeout without carrying exception messages, models, endpoints, prompts, or outputs.
+- Actual concurrency waits expose a boolean and duration; unbounded and immediately admitted calls
+  retain zero queue time, and queued calls that expire before transport are still observable.
+- Logging, in-memory snapshots, Micrometer timers, and OpenTelemetry terminal spans consume the same
+  event contract without adding a Release, version, live gauge, or provider call.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

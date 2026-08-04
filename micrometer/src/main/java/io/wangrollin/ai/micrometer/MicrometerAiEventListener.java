@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 import io.wangrollin.ai.chat.ChatUsage;
+import io.wangrollin.ai.event.AiCallEvent;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
@@ -102,6 +103,21 @@ public final class MicrometerAiEventListener implements AiEventListener {
                 .and("source", event.delaySource().name(), "status", statusTag(event.statusCode()));
         counter("retries.scheduled", tags).increment();
         timer("retries.delay", tags).record(event.delay());
+    }
+
+    @Override
+    public void callCompleted(AiCallEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        Tags tags = Tags.of(
+                "operation", event.operation(),
+                "stream", String.valueOf(event.stream()),
+                "outcome", event.outcome().name());
+        timer("calls.duration", tags).record(event.duration());
+        if (event.queued()) {
+            // Recording only actual waits makes this timer's count a bounded
+            // saturation signal without maintaining a racy live queue gauge.
+            timer("calls.queue.duration", tags).record(event.queueDuration());
+        }
     }
 
     private void recordUsage(ChatUsage usage, Tags tags) {

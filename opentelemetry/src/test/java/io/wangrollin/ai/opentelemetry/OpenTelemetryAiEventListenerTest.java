@@ -8,6 +8,8 @@ import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.wangrollin.ai.event.AiCallEvent;
+import io.wangrollin.ai.event.AiCallOutcome;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
@@ -38,6 +40,9 @@ class OpenTelemetryAiEventListenerTest {
     private static final AttributeKey<Long> NEXT_ATTEMPT = AttributeKey.longKey("ai.retry.next_attempt");
     private static final AttributeKey<Long> RETRY_DELAY_MS = AttributeKey.longKey("ai.retry.delay_ms");
     private static final AttributeKey<String> RETRY_DELAY_SOURCE = AttributeKey.stringKey("ai.retry.delay_source");
+    private static final AttributeKey<String> AI_OUTCOME = AttributeKey.stringKey("ai.outcome");
+    private static final AttributeKey<Boolean> AI_QUEUED = AttributeKey.booleanKey("ai.queued");
+    private static final AttributeKey<Long> AI_QUEUE_DURATION = AttributeKey.longKey("ai.queue.duration_ms");
 
     @Test
     void createsSuccessSpanWithSafeOperationalAttributes() {
@@ -167,6 +172,29 @@ class OpenTelemetryAiEventListenerTest {
         assertEquals("RETRY_AFTER", span.getAttributes().get(RETRY_DELAY_SOURCE));
         assertEquals(429L, span.getAttributes().get(HTTP_STATUS));
         assertFalse(span.getAttributes().asMap().values().contains("/embeddings"));
+    }
+
+    @Test
+    void createsEndToEndLogicalCallSpanWithoutProviderIdentifiers() {
+        TestTelemetry telemetry = TestTelemetry.create();
+        OpenTelemetryAiEventListener listener = OpenTelemetryAiEventListener.create(telemetry.openTelemetry());
+
+        listener.callCompleted(new AiCallEvent(
+                "response.stream",
+                true,
+                AiCallOutcome.STREAM_IDLE_TIMEOUT,
+                Duration.ofMillis(900),
+                Duration.ofMillis(25),
+                true));
+
+        SpanData span = telemetry.onlySpan();
+        assertEquals("ai.sdk.call.response.stream", span.getName());
+        assertEquals(StatusCode.ERROR, span.getStatus().getStatusCode());
+        assertEquals("STREAM_IDLE_TIMEOUT", span.getAttributes().get(AI_OUTCOME));
+        assertEquals(true, span.getAttributes().get(AI_QUEUED));
+        assertEquals(25L, span.getAttributes().get(AI_QUEUE_DURATION));
+        assertFalse(span.getAttributes().asMap().containsKey(AI_MODEL));
+        assertFalse(span.getAttributes().asMap().containsKey(HTTP_STATUS));
     }
 
     @Test

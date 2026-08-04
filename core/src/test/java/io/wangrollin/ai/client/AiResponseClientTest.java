@@ -10,6 +10,9 @@ import io.wangrollin.ai.diagnostic.AiPayloadRequestEvent;
 import io.wangrollin.ai.diagnostic.AiPayloadResponseEvent;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.error.AiStreamIdleTimeoutException;
+import io.wangrollin.ai.event.AiCallEvent;
+import io.wangrollin.ai.event.AiCallOutcome;
+import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.response.ResponseDelta;
 import io.wangrollin.ai.response.ResponseInputMessage;
 import io.wangrollin.ai.response.ResponseInputPart;
@@ -55,6 +58,7 @@ class AiResponseClientTest {
     @Test
     void sendsResponseRequestAndParsesText() throws Exception {
         AtomicReference<CapturedRequest> captured = new AtomicReference<>();
+        AtomicReference<AiCallEvent> completed = new AtomicReference<>();
         startServer(exchange -> {
             captured.set(capture(exchange));
             respond(exchange, 200, """
@@ -72,7 +76,18 @@ class AiResponseClientTest {
                     """);
         });
 
-        ResponseResult result = testClient().respond(ResponseRequest.builder()
+        AiClient client = AiClient.builder()
+                .apiKey("test-key")
+                .baseUrl("http://localhost:" + server.getAddress().getPort())
+                .defaultModel("test-model")
+                .eventListener(new AiEventListener() {
+                    @Override
+                    public void callCompleted(AiCallEvent event) {
+                        completed.set(event);
+                    }
+                })
+                .build();
+        ResponseResult result = client.respond(ResponseRequest.builder()
                 .input("Hello")
                 .instructions("Answer briefly.")
                 .temperature(0.2)
@@ -94,6 +109,8 @@ class AiResponseClientTest {
         assertEquals("Answer briefly.", requestJson.path("instructions").asText());
         assertEquals(64, requestJson.path("max_output_tokens").asInt());
         assertTrue(requestJson.path("background").asBoolean());
+        assertEquals("response", completed.get().operation());
+        assertEquals(AiCallOutcome.SUCCEEDED, completed.get().outcome());
     }
 
     @Test

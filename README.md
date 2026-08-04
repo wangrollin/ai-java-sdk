@@ -343,7 +343,8 @@ if (usage != null) {
 
 Safe lifecycle events can be connected to application logging, metrics, or tracing code. Event
 payloads intentionally exclude API keys, prompts, model outputs, tool arguments, and raw provider
-response bodies.
+response bodies. Request events describe individual HTTP attempts; `callCompleted` is emitted once
+for the whole logical call across concurrency queueing, retries, parsing, and returned-stream use.
 
 ```java
 AiEventListener listener = new AiEventListener() {
@@ -364,6 +365,16 @@ AiEventListener listener = new AiEventListener() {
             event.operation(),
             event.statusCode(),
             event.message());
+    }
+
+    @Override
+    public void callCompleted(io.wangrollin.ai.event.AiCallEvent event) {
+        System.out.printf(
+            "operation=%s outcome=%s duration=%s queue=%s%n",
+            event.operation(),
+            event.outcome(),
+            event.duration(),
+            event.queueDuration());
     }
 };
 
@@ -390,8 +401,8 @@ AiChatClient loggedClient = AiClient.builder()
 ```
 
 For lightweight metrics without adding a telemetry dependency, attach `InMemoryAiMetricsListener`.
-It counts lifecycle attempts, terminal statuses, models, durations, and token usage from the same
-safe event payloads.
+It counts lifecycle attempts, terminal statuses, models, durations, token usage, logical-call
+outcomes, and actual concurrency queue waits from the same safe event payloads.
 
 ```java
 InMemoryAiMetricsListener metrics = InMemoryAiMetricsListener.create();
@@ -409,16 +420,21 @@ measuredClient.chat(ChatRequest.builder()
 
 AiMetricsSnapshot snapshot = metrics.snapshot();
 System.out.printf(
-    "started=%s succeeded=%s failed=%s%n",
+    "attempts=%s logicalCalls=%s queuedCalls=%s%n",
     snapshot.startedCount(),
-    snapshot.succeededCount(),
-    snapshot.failedCount());
+    snapshot.logicalCallCount(),
+    snapshot.queuedLogicalCallCount());
 ```
 
 Applications that already use Micrometer can add the optional bridge module and register the same
 safe lifecycle fields as Micrometer meters. The bridge intentionally avoids high-cardinality and
 sensitive tags such as provider paths, base URLs, prompts, outputs, tool arguments, raw bodies, and
 diagnostic messages.
+
+The bridge records `ai.sdk.calls.duration` once per logical call and
+`ai.sdk.calls.queue.duration` only for calls that actually waited for a concurrency slot. Both use
+only bounded `operation`, `stream`, and `outcome` tags; the queue timer count can therefore be used
+as a saturation signal without a live, racy queue-depth gauge.
 
 ```xml
 <dependency>
@@ -443,8 +459,9 @@ AiChatClient micrometerClient = AiClient.builder()
 ```
 
 Applications that already export OpenTelemetry traces can add the optional bridge module. The
-listener creates request-attempt spans from the same safe lifecycle fields and avoids prompts,
-outputs, API keys, raw bodies, provider paths, base URLs, and diagnostic messages by default.
+listener creates request-attempt spans plus one `ai.sdk.call.*` end-to-end span from the same safe
+lifecycle fields and avoids prompts, outputs, API keys, raw bodies, provider paths, base URLs,
+models, and diagnostic messages on logical-call spans by default.
 
 ```xml
 <dependency>
@@ -599,7 +616,9 @@ AiClient client = AiClient.builder()
 ```
 
 The default remains unbounded for compatibility. Limits are local to each client instance; they are
-not a provider rate limiter or a process-wide quota shared by separately constructed clients.
+not a provider rate limiter or a process-wide quota shared by separately constructed clients. When
+an event listener is configured, terminal `AiCallEvent` values expose whether admission queued and
+how long it waited; calls that never encounter a saturated limit report zero queue duration.
 
 ## Responses API
 

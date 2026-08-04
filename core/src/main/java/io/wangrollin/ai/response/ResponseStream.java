@@ -116,18 +116,24 @@ public final class ResponseStream implements AutoCloseable, Iterable<ResponseDel
             return null;
         } catch (IOException e) {
             AiException exception = new AiException("Failed to read response stream", e);
-            closeAfterFailure(exception);
-            failureListener.accept(exception);
+            reportAndClose(exception);
             throw exception;
         } catch (AiException e) {
-            closeAfterFailure(e);
-            failureListener.accept(e);
+            reportAndClose(e);
             throw e;
         }
     }
 
     private ResponseDelta parseDelta(String data) {
         return deltaParser.apply(data);
+    }
+
+    private void reportAndClose(AiException failure) {
+        try {
+            failureListener.accept(failure);
+        } finally {
+            closeAfterFailure(failure);
+        }
     }
 
     private void closeAfterFailure(AiException original) {
