@@ -63,7 +63,8 @@ The SDK now includes the first production-oriented layers around that foundation
 - [x] Batch-oriented OpenAI-compatible Embeddings API with ordered vectors and token usage.
 - [x] Per-call cancellation and end-to-end timeouts across synchronous, retrying, and streaming operations.
 - [x] Per-call stream idle timeouts for stalled Chat and Responses body reads.
-- [x] Optional per-client concurrency limits with cancellation-aware backpressure.
+- [x] Optional per-client active and waiting-call limits with cancellation-aware backpressure and
+  fail-fast overload rejection.
 - [x] Compilable examples for chat, streaming, responses, tool calling, diagnostics, metrics, and tests.
 
 ## Spring Boot Workflow Example
@@ -158,9 +159,9 @@ through GitHub Releases rather than a public Maven repository. Build the tag loc
 all SDK modules on the same version.
 
 The current `main` branch additionally contains unreleased per-call cancellation, end-to-end and
-stream-idle timeout controls, and optional per-client concurrency limits. Its Maven coordinates
-intentionally remain unchanged for this development iteration; no newer artifact or GitHub Release
-has been published.
+stream-idle timeout controls, optional per-client concurrency limits, bounded waiting queues, and
+logical-call telemetry. Its Maven coordinates intentionally remain unchanged for this development
+iteration; no newer artifact or GitHub Release has been published.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for release contents and
 [`docs/UPGRADING.md`](docs/UPGRADING.md) for the `0.1.0` to `0.2.0` migration requirements.
@@ -612,13 +613,20 @@ AiClient client = AiClient.builder()
     .baseUrl(System.getenv("OPENAI_BASE_URL"))
     .defaultModel("gpt-4.1-mini")
     .maxConcurrentCalls(32)
+    .maxQueuedCalls(64)
     .build();
 ```
 
-The default remains unbounded for compatibility. Limits are local to each client instance; they are
-not a provider rate limiter or a process-wide quota shared by separately constructed clients. When
-an event listener is configured, terminal `AiCallEvent` values expose whether admission queued and
-how long it waited; calls that never encounter a saturated limit report zero queue duration.
+Both active calls and waiting calls remain unbounded by default. When `maxConcurrentCalls` is set,
+omitting `maxQueuedCalls` preserves the existing unlimited fair wait queue; setting it to zero
+enables fail-fast admission, while a positive value bounds the backlog. A full queue throws
+`AiConcurrencyRejectedException` before provider request construction and records the bounded
+`CONCURRENCY_REJECTED` logical outcome without reporting queue time that was never spent waiting.
+
+Limits are local to each client instance; they are not a provider rate limiter or a process-wide
+quota shared by separately constructed clients. Queued cancellation and total deadlines still free
+waiting capacity. When an event listener is configured, terminal `AiCallEvent` values expose whether
+admission queued and how long it waited.
 
 ## Responses API
 
@@ -804,6 +812,7 @@ ai.sdk.provider-preset=openai
 ai.sdk.base-url=${OPENAI_BASE_URL}
 ai.sdk.timeout=30s
 ai.sdk.max-concurrent-calls=32
+ai.sdk.max-queued-calls=64
 ai.sdk.retry.enabled=true
 ai.sdk.retry.max-attempts=3
 ai.sdk.retry.initial-delay=200ms
@@ -836,7 +845,8 @@ class AssistantService {
 If the application defines `AiEventListener`, `AiPayloadDiagnosticsListener`, `AiRedactionPolicy`,
 or `java.net.http.HttpClient` beans, the starter passes them into the SDK builder. Retry remains
 disabled unless `ai.sdk.retry.enabled=true` is set, matching the core SDK default behavior. Omit
-`ai.sdk.max-concurrent-calls` to preserve unbounded concurrency.
+`ai.sdk.max-concurrent-calls` to preserve unbounded concurrency. `ai.sdk.max-queued-calls` requires
+an active-call limit; omit it for unlimited waiting or set it to zero for fail-fast admission.
 `ai.sdk.provider` defaults to `openai-compatible`, so applications can omit it until they need to
 make provider protocol selection explicit across environments. `ai.sdk.provider-preset` defaults to
 `openai`; use `ai.sdk.provider=anthropic` and `ai.sdk.provider-preset=anthropic` for Claude. Always
@@ -858,6 +868,7 @@ ai.sdk.clients.embeddings.provider=openai-compatible
 ai.sdk.clients.embeddings.provider-preset=openai
 ai.sdk.clients.embeddings.timeout=30s
 ai.sdk.clients.embeddings.max-concurrent-calls=8
+ai.sdk.clients.embeddings.max-queued-calls=16
 ai.sdk.clients.embeddings.retry.enabled=true
 ai.sdk.clients.embeddings.retry.max-attempts=3
 ```

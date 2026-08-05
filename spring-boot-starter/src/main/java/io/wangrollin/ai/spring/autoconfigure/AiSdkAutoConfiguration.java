@@ -60,7 +60,10 @@ public class AiSdkAutoConfiguration {
         payloadDiagnosticsListener.ifAvailable(builder::payloadDiagnosticsListener);
         redactionPolicy.ifAvailable(builder::redactionPolicy);
         httpClient.ifAvailable(builder::httpClient);
-        applyConcurrencyLimit(builder, properties.getMaxConcurrentCalls());
+        applyConcurrencyLimits(
+                builder,
+                properties.getMaxConcurrentCalls(),
+                properties.getMaxQueuedCalls());
 
         return builder.build();
     }
@@ -124,13 +127,22 @@ public class AiSdkAutoConfiguration {
         payloadDiagnosticsListener.ifAvailable(builder::payloadDiagnosticsListener);
         redactionPolicy.ifAvailable(builder::redactionPolicy);
         httpClient.ifAvailable(builder::httpClient);
-        applyConcurrencyLimit(builder, properties.getMaxConcurrentCalls());
+        applyConcurrencyLimits(
+                builder,
+                properties.getMaxConcurrentCalls(),
+                properties.getMaxQueuedCalls());
         return builder.build();
     }
 
-    private static void applyConcurrencyLimit(AiClient.Builder builder, Integer maxConcurrentCalls) {
+    private static void applyConcurrencyLimits(
+            AiClient.Builder builder,
+            Integer maxConcurrentCalls,
+            Integer maxQueuedCalls) {
         if (maxConcurrentCalls != null) {
             builder.maxConcurrentCalls(maxConcurrentCalls);
+        }
+        if (maxQueuedCalls != null) {
+            builder.maxQueuedCalls(maxQueuedCalls);
         }
     }
 

@@ -1,5 +1,6 @@
 package io.wangrollin.ai.internal.control;
 
+import io.wangrollin.ai.error.AiConcurrencyRejectedException;
 import io.wangrollin.ai.error.AiException;
 
 import java.util.Objects;
@@ -17,18 +18,27 @@ import java.util.concurrent.locks.ReentrantLock;
 public final class AiConcurrencyLimiter {
     private static final Permit NOOP_PERMIT = () -> {
     };
-    private static final AiConcurrencyLimiter UNBOUNDED = new AiConcurrencyLimiter(null);
+    private static final AiConcurrencyLimiter UNBOUNDED = new AiConcurrencyLimiter(null, null);
 
     private final Integer limit;
+    private final Integer maxQueuedCalls;
     private final ReentrantLock lock = new ReentrantLock(true);
     private final Condition permitAvailable = lock.newCondition();
     private int activeCalls;
+    private int queuedCalls;
 
-    private AiConcurrencyLimiter(Integer limit) {
+    private AiConcurrencyLimiter(Integer limit, Integer maxQueuedCalls) {
         if (limit != null && limit < 1) {
             throw new IllegalArgumentException("maxConcurrentCalls must be positive");
         }
+        if (maxQueuedCalls != null && maxQueuedCalls < 0) {
+            throw new IllegalArgumentException("maxQueuedCalls must not be negative");
+        }
+        if (limit == null && maxQueuedCalls != null) {
+            throw new IllegalArgumentException("maxQueuedCalls requires maxConcurrentCalls");
+        }
         this.limit = limit;
+        this.maxQueuedCalls = maxQueuedCalls;
     }
 
     /**
@@ -47,7 +57,32 @@ public final class AiConcurrencyLimiter {
      * @return bounded limiter
      */
     public static AiConcurrencyLimiter bounded(int limit) {
-        return new AiConcurrencyLimiter(limit);
+        return new AiConcurrencyLimiter(limit, null);
+    }
+
+    /**
+     * Creates a limiter with bounded active and waiting call counts.
+     *
+     * @param limit maximum active logical calls
+     * @param maxQueuedCalls maximum waiting calls; zero enables fail-fast admission
+     * @return bounded limiter
+     */
+    public static AiConcurrencyLimiter bounded(int limit, int maxQueuedCalls) {
+        return new AiConcurrencyLimiter(limit, maxQueuedCalls);
+    }
+
+    /**
+     * Resolves optional builder values while preserving the shared unbounded default.
+     *
+     * @param limit optional maximum active calls
+     * @param maxQueuedCalls optional maximum waiting calls
+     * @return configured limiter
+     */
+    public static AiConcurrencyLimiter configured(Integer limit, Integer maxQueuedCalls) {
+        if (limit == null && maxQueuedCalls == null) {
+            return UNBOUNDED;
+        }
+        return new AiConcurrencyLimiter(limit, maxQueuedCalls);
     }
 
     /**
@@ -76,22 +111,30 @@ public final class AiConcurrencyLimiter {
         // control for the precise cancellation or deadline failure type.
         try (AiCallControl.Registration ignored = control.onTermination(this::signalWaiters)) {
             lock.lockInterruptibly();
+            boolean queued = false;
             try {
-                boolean queued = false;
                 while (activeCalls >= limit) {
+                    control.throwIfStopped(requestDescription);
                     if (!queued) {
+                        if (maxQueuedCalls != null && queuedCalls >= maxQueuedCalls) {
+                            throw new AiConcurrencyRejectedException(
+                                    requestDescription + " was rejected because the concurrency queue is full");
+                        }
                         queued = true;
+                        queuedCalls++;
                         // Notify once while holding the admission lock so the
                         // tracker cannot miss a short saturation interval.
                         queuedAction.run();
                     }
-                    control.throwIfStopped(requestDescription);
                     permitAvailable.await();
                 }
                 control.throwIfStopped(requestDescription);
                 activeCalls++;
                 return new AcquiredPermit(this);
             } finally {
+                if (queued) {
+                    queuedCalls--;
+                }
                 lock.unlock();
             }
         } catch (InterruptedException e) {

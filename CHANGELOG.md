@@ -7,6 +7,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- Optional per-client waiting-call limits that reject excess work before transport with a typed
+  `AiConcurrencyRejectedException` and metadata-safe `CONCURRENCY_REJECTED` logical-call outcome.
 - One metadata-safe logical-call completion event across queueing, retries, parsing, and full stream
   lifetimes, with bounded outcomes and concurrency wait duration in logging, in-memory metrics,
   Micrometer, and OpenTelemetry integrations.

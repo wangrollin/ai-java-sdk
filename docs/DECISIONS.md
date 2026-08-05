@@ -530,3 +530,29 @@ Implications:
   reconstructs one terminal logical span without model, URL, path, status, or diagnostic text.
 - Abandoned streams intentionally remain visible as a resource-management risk rather than being
   reported as completed, and this unreleased work changes no coordinates, tags, or Releases.
+
+## 2026-08-05 - Bound Waiting Calls and Reject Before Transport
+
+Decision: Add an optional waiting-call capacity to the existing per-client fair concurrency limit.
+Keep waiting unlimited when omitted, allow zero-capacity fail-fast admission, and represent overflow
+with a typed local exception and bounded logical-call outcome rather than a synthetic provider error.
+
+Context:
+
+- Limiting active calls protects provider and socket capacity, but an unlimited number of application
+  threads can still wait behind a long-running request or an unclosed stream.
+- Total deadlines bound how long one caller waits but do not bound the number of callers consuming
+  local thread and request capacity at the same time.
+- Applications need a deterministic signal they can map to HTTP overload responses, broker retry,
+  or load shedding without issuing another provider request.
+
+Implications:
+
+- `maxQueuedCalls` requires `maxConcurrentCalls`; omission preserves the M6 behavior, zero rejects
+  whenever every active slot is occupied, and positive values cap fair waiters.
+- Rejected calls create no attempt event and report `AiConcurrencyRejectedException` plus
+  `CONCURRENCY_REJECTED`; because they never wait, their logical queue duration remains zero.
+- Queue capacity is returned after admission, cancellation, deadline expiry, interruption, or a
+  tracking failure, while an acquired permit still spans retries and complete stream consumption.
+- Default and named Spring clients remain independent. This is local admission control, not provider
+  rate limiting or automatic retry policy, and no coordinate, version, tag, or Release changes.

@@ -206,6 +206,28 @@ Outcome:
 - Logging, in-memory snapshots, Micrometer timers, and OpenTelemetry terminal spans consume the same
   event contract without adding a Release, version, live gauge, or provider call.
 
+## M9 - Bounded Concurrency Admission
+
+Status: completed (2026-08-05)
+
+Intent:
+
+- Bound both active and waiting logical calls for clients that need deterministic overload shedding.
+- Reject a full local queue before provider request construction, without misclassifying local
+  saturation as a provider response or transport failure.
+- Keep existing unbounded concurrency and unlimited fair waiting behavior as compatibility defaults.
+
+Outcome:
+
+- `AiClient.Builder.maxQueuedCalls(...)` adds an optional non-negative waiting capacity alongside
+  `maxConcurrentCalls(...)`; zero provides fail-fast admission.
+- Overflow raises `AiConcurrencyRejectedException`, emits no HTTP attempt, and records one
+  metadata-safe `CONCURRENCY_REJECTED` logical-call outcome with no artificial queue duration.
+- Cancellation, total deadlines, fair admission, retries, parsing, and complete stream lifetimes
+  retain the existing single-permit behavior, with waiting capacity returned on every queue exit.
+- Default and named Spring Boot clients configure independent `max-queued-calls` values without
+  changing coordinates, tags, versions, or Releases.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

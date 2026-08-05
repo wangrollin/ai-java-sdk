@@ -15,28 +15,29 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M8 - Logical Call and Queue Telemetry
+Name: M9 - Bounded Concurrency Admission
 
-Status: completed (2026-08-04)
+Status: completed (2026-08-05)
 
 Goal:
 
-- Emit one provider-neutral terminal signal for each application-visible SDK call across queueing,
-  retries, parsing, and returned-stream use.
-- Expose actual concurrency wait time and bounded terminal outcomes without sensitive or
-  high-cardinality identifiers.
-- Extend every existing telemetry integration while preserving attempt-level events and default
-  client behavior.
+- Prevent a configured client bulkhead from accumulating an unlimited number of blocked callers
+  while long-running or streaming calls retain active slots.
+- Reject overload before provider request construction with a typed, metadata-safe failure that
+  applications can map independently from provider errors.
+- Preserve the existing unbounded default and fair, cancellation-aware queue behavior unless an
+  application explicitly configures waiting-call capacity.
 
 Completion criteria:
 
-- Chat, Responses, and Embeddings emit exactly one `AiCallEvent` per logical call, including calls
-  that expire in the concurrency queue and streams that close or fail during lazy consumption.
-- Event fields remain limited to bounded operation, stream flag, outcome, total duration, queued
-  flag, and queue duration; no provider or payload identifiers are introduced.
-- Logging, in-memory metrics, Micrometer, and OpenTelemetry expose the same completion semantics and
-  actual queue-wait signal.
-- Focused tests and both full-reactor verification paths pass without version or Release work.
+- `AiClient.Builder.maxQueuedCalls(...)` accepts a non-negative capacity only alongside
+  `maxConcurrentCalls(...)`; zero is fail-fast and omission preserves unlimited waiting.
+- Queue overflow creates no HTTP attempt, throws `AiConcurrencyRejectedException`, and emits exactly
+  one logical call with `CONCURRENCY_REJECTED` and zero queue duration.
+- Fairly admitted calls retain cancellation and deadline behavior, and all queue exits return their
+  waiting capacity without leaking an active permit.
+- Default and named Spring Boot clients configure limits independently, and focused plus both
+  full-reactor verification paths pass without version or Release work.
 
 ## M2 Audit Result
 
@@ -48,6 +49,10 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-05: Added optional per-client waiting-call limits on top of the existing fair active-call
+  bulkhead. Full queues now reject before transport with a typed exception and bounded logical-call
+  outcome; zero enables fail-fast admission, default and named Spring clients configure capacity
+  independently, and omission preserves the previous unbounded queue behavior.
 - 2026-08-04: Added one metadata-safe logical-call completion event across Chat, Responses, and
   Embeddings queueing, retries, parsing, and full stream lifetimes. Bounded outcomes and actual
   concurrency wait durations now feed logging, in-memory snapshots, Micrometer, and OpenTelemetry
@@ -166,6 +171,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   a returned stream without closing it can still retain its HTTP body and concurrency slot.
 - Logical-call telemetry is terminal rather than a live gauge; an abandoned unclosed stream cannot
   emit its completion or expose a current queue-depth snapshot.
+- Bounded admission is local to one client and does not replace application-wide request limits,
+  provider quotas, or an explicit retry/backpressure policy for rejected work.
 - Documentation can drift from implementation unless examples and verification commands remain part of normal Maven checks.
 - JUnit snippets in the testing guide are documentation rather than compiled test sources; the
   framework-neutral example and focused `FakeAiClientTest` coverage must remain aligned with them.
@@ -191,8 +198,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
-3. Collect adoption evidence before adding live concurrency gauges, call identifiers, or additional
-   logical-call dimensions beyond the bounded completion signal.
+3. Evaluate a conservative buffered response-body size ceiling before adding broader provider API
+   surface, so malformed success or error responses cannot consume unbounded heap.
 
 ## Long-Term Goal Review
 

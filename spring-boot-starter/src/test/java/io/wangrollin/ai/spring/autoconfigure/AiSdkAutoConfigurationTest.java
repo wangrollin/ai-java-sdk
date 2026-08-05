@@ -465,14 +465,18 @@ class AiSdkAutoConfigurationTest {
                 .withPropertyValues(requiredProperties())
                 .withPropertyValues(
                         "ai.sdk.max-concurrent-calls=2",
+                        "ai.sdk.max-queued-calls=4",
                         "ai.sdk.clients.batch.api-key=batch-key",
                         "ai.sdk.clients.batch.base-url=" + baseUrl(),
                         "ai.sdk.clients.batch.model=batch-model",
-                        "ai.sdk.clients.batch.max-concurrent-calls=3")
+                        "ai.sdk.clients.batch.max-concurrent-calls=3",
+                        "ai.sdk.clients.batch.max-queued-calls=5")
                 .run(context -> {
                     AiSdkProperties properties = context.getBean(AiSdkProperties.class);
                     assertEquals(2, properties.getMaxConcurrentCalls());
+                    assertEquals(4, properties.getMaxQueuedCalls());
                     assertEquals(3, properties.getClients().get("batch").getMaxConcurrentCalls());
+                    assertEquals(5, properties.getClients().get("batch").getMaxQueuedCalls());
                     assertEquals(List.of("default", "batch"),
                             List.copyOf(context.getBean(AiClientRegistry.class).names()));
                 });
@@ -482,6 +486,20 @@ class AiSdkAutoConfigurationTest {
                 .withPropertyValues("ai.sdk.max-concurrent-calls=0")
                 .run(context -> assertTrue(hasCauseMessage(
                         context.getStartupFailure(), "maxConcurrentCalls must be positive")));
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues("ai.sdk.max-queued-calls=1")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "maxQueuedCalls requires maxConcurrentCalls")));
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues(
+                        "ai.sdk.max-concurrent-calls=1",
+                        "ai.sdk.max-queued-calls=-1")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "maxQueuedCalls must not be negative")));
     }
 
     private String[] requiredProperties() {

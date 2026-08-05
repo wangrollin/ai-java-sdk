@@ -63,6 +63,12 @@ public class AiSdkProperties {
     private Integer maxConcurrentCalls;
 
     /**
+     * Optional maximum number of calls waiting on the default client.
+     * Requires {@link #maxConcurrentCalls}; zero rejects excess calls immediately.
+     */
+    private Integer maxQueuedCalls;
+
+    /**
      * Retry settings for transient provider failures.
      */
     private Retry retry = new Retry();
@@ -138,6 +144,14 @@ public class AiSdkProperties {
 
     public void setMaxConcurrentCalls(Integer maxConcurrentCalls) {
         this.maxConcurrentCalls = maxConcurrentCalls;
+    }
+
+    public Integer getMaxQueuedCalls() {
+        return maxQueuedCalls;
+    }
+
+    public void setMaxQueuedCalls(Integer maxQueuedCalls) {
+        this.maxQueuedCalls = maxQueuedCalls;
     }
 
     public Retry getRetry() {
@@ -231,6 +245,9 @@ public class AiSdkProperties {
         /** Optional active-call limit used only by this named client. */
         private Integer maxConcurrentCalls;
 
+        /** Optional waiting-call limit; requires an active limit and allows zero for fail-fast. */
+        private Integer maxQueuedCalls;
+
         /** Retry policy used only by this named client. */
         private Retry retry = new Retry();
 
@@ -296,6 +313,14 @@ public class AiSdkProperties {
 
         public void setMaxConcurrentCalls(Integer maxConcurrentCalls) {
             this.maxConcurrentCalls = maxConcurrentCalls;
+        }
+
+        public Integer getMaxQueuedCalls() {
+            return maxQueuedCalls;
+        }
+
+        public void setMaxQueuedCalls(Integer maxQueuedCalls) {
+            this.maxQueuedCalls = maxQueuedCalls;
         }
 
         public Retry getRetry() {

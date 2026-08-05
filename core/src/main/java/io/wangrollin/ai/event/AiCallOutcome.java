@@ -20,5 +20,8 @@ public enum AiCallOutcome {
     DEADLINE_EXCEEDED,
 
     /** A blocked provider stream read exceeded its configured idle timeout. */
-    STREAM_IDLE_TIMEOUT
+    STREAM_IDLE_TIMEOUT,
+
+    /** A bounded per-client concurrency queue had no remaining capacity. */
+    CONCURRENCY_REJECTED
 }

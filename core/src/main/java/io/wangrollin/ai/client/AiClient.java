@@ -84,9 +84,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
             throw new IllegalArgumentException("timeout must be positive");
         }
         this.providerAdapter = providerAdapter(builder.provider == null ? providerPreset.provider() : builder.provider);
-        this.concurrencyLimiter = builder.maxConcurrentCalls == null
-                ? AiConcurrencyLimiter.unbounded()
-                : AiConcurrencyLimiter.bounded(builder.maxConcurrentCalls);
+        this.concurrencyLimiter = AiConcurrencyLimiter.configured(builder.maxConcurrentCalls, builder.maxQueuedCalls);
         RetryPolicy retryPolicy = builder.retryPolicy == null ? RetryPolicy.none() : builder.retryPolicy;
         this.eventListener = builder.eventListener == null ? AiEventListener.NOOP : builder.eventListener;
         AiPayloadDiagnosticsListener payloadDiagnosticsListener = builder.payloadDiagnosticsListener == null
@@ -800,9 +798,9 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         private AiProvider provider;
         private AiProviderPreset providerPreset;
         private Integer maxConcurrentCalls;
+        private Integer maxQueuedCalls;
 
-        private Builder() {
-        }
+        private Builder() {}
 
         /**
          * Sets the provider API key used by the selected protocol's authentication headers.
@@ -870,14 +868,11 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         /**
          * Applies a known provider preset for OpenAI-compatible model services.
          *
-         * <p>Presets fill in the provider protocol only. They expose documented
-         * provider endpoints via {@link AiProviderPreset#baseUrl()} for callers
-         * that want to copy the value into external configuration, but the
-         * runtime client still requires an explicit {@link #baseUrl(String)} so
-         * applications do not accidentally bind to a provider endpoint.
-         * Presets do not include API keys, default models, or provider-specific
-         * feature guarantees. A later or earlier explicit
-         * {@link #provider(AiProvider)} call wins for the protocol field.
+         * <p>Presets select only the protocol and expose documented endpoints
+         * through {@link AiProviderPreset#baseUrl()} for external configuration.
+         * Runtime still requires an explicit {@link #baseUrl(String)}; presets
+         * contain no credentials, model defaults, or feature guarantees. An
+         * explicit {@link #provider(AiProvider)} call wins.
          *
          * @param providerPreset provider preset to apply
          * @return this builder
@@ -910,16 +905,26 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         }
 
         /**
-         * Limits active logical calls for this client. Calls beyond the limit
-         * wait fairly, and their {@link AiCallOptions} cancellation or total
-         * timeout remains active while waiting. Streaming calls retain a slot
-         * until the returned stream is closed or reaches end of input.
+         * Limits active logical calls. Waiters remain fair and observe their
+         * {@link AiCallOptions}; streams retain a slot until closed or exhausted.
          *
          * @param maxConcurrentCalls positive per-client call limit
          * @return this builder
          */
         public Builder maxConcurrentCalls(int maxConcurrentCalls) {
             this.maxConcurrentCalls = maxConcurrentCalls;
+            return this;
+        }
+
+        /**
+         * Bounds calls waiting behind {@link #maxConcurrentCalls(int)}. Zero
+         * rejects when active slots are full; omission keeps unlimited waiting.
+         *
+         * @param maxQueuedCalls non-negative per-client waiting-call limit
+         * @return this builder
+         */
+        public Builder maxQueuedCalls(int maxQueuedCalls) {
+            this.maxQueuedCalls = maxQueuedCalls;
             return this;
         }
 

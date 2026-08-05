@@ -1,6 +1,7 @@
 package io.wangrollin.ai.internal.control;
 
 import io.wangrollin.ai.error.AiCallCancelledException;
+import io.wangrollin.ai.error.AiConcurrencyRejectedException;
 import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.error.AiStreamIdleTimeoutException;
@@ -187,6 +188,9 @@ public final class AiLogicalCall implements AutoCloseable {
         }
         if (failure instanceof AiStreamIdleTimeoutException) {
             return AiCallOutcome.STREAM_IDLE_TIMEOUT;
+        }
+        if (failure instanceof AiConcurrencyRejectedException) {
+            return AiCallOutcome.CONCURRENCY_REJECTED;
         }
         return AiCallOutcome.FAILED;
     }
