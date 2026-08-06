@@ -11,6 +11,7 @@ import io.wangrollin.ai.diagnostic.AiRedactionPolicy;
 import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.error.AiResponseTooLargeException;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
@@ -162,6 +163,14 @@ public final class AiHttpExecutor {
                 Duration duration = elapsedSince(startNanos);
                 emitFailure(spec.operation(), spec.model(), spec.path(), spec.stream(), attempt, null, duration, e);
                 throw e;
+            } catch (AiResponseTooLargeException e) {
+                Duration duration = elapsedSince(startNanos);
+                emitFailure(
+                        spec.operation(), spec.model(), spec.path(), spec.stream(), attempt,
+                        e.statusCode(), duration, e);
+                // Local response-size failures are deterministic for this
+                // response and must not be treated as retryable I/O failures.
+                throw e;
             } catch (IOException e) {
                 Duration duration = elapsedSince(startNanos);
                 AiException exception = new AiException("Failed to send " + spec.requestDescription(), e);
@@ -224,6 +233,10 @@ public final class AiHttpExecutor {
                 throw new IOException("HTTP request future was cancelled", e);
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause();
+                AiResponseTooLargeException sizeFailure = findSizeFailure(cause);
+                if (sizeFailure != null) {
+                    throw sizeFailure;
+                }
                 if (cause instanceof IOException ioException) {
                     throw ioException;
                 }
@@ -359,6 +372,9 @@ public final class AiHttpExecutor {
             try (AiCallControl.Registration ignored = control.onTermination(() -> closeQuietly(inputStream))) {
                 try {
                     emitPayloadFailure(operation, model, path, stream, statusCode, readBody(inputStream));
+                } catch (AiResponseTooLargeException ignoredTooLarge) {
+                    // Diagnostics must never force buffering past the configured
+                    // limit or prevent an otherwise valid status-based retry.
                 } catch (AiException failure) {
                     AiException stopped = control.failure(requestDescription, failure);
                     if (stopped != null) {
@@ -376,6 +392,17 @@ public final class AiHttpExecutor {
 
     private boolean payloadDiagnosticsEnabled() {
         return payloadDiagnosticsListener != AiPayloadDiagnosticsListener.NOOP;
+    }
+
+    private static AiResponseTooLargeException findSizeFailure(Throwable failure) {
+        Throwable current = failure;
+        while (current != null) {
+            if (current instanceof AiResponseTooLargeException sizeFailure) {
+                return sizeFailure;
+            }
+            current = current.getCause();
+        }
+        return null;
     }
 
     private boolean shouldRetryResponse(int statusCode, int attempt) {

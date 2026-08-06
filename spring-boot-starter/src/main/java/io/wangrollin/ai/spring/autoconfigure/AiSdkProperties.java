@@ -57,6 +57,11 @@ public class AiSdkProperties {
     private Duration timeout = AiClient.DEFAULT_TIMEOUT;
 
     /**
+     * Maximum bytes buffered for one JSON success or provider error response.
+     */
+    private int maxBufferedResponseBytes = AiClient.DEFAULT_MAX_BUFFERED_RESPONSE_BYTES;
+
+    /**
      * Optional maximum number of logical calls active on the default client.
      * A missing value preserves unbounded concurrency.
      */
@@ -136,6 +141,14 @@ public class AiSdkProperties {
 
     public void setTimeout(Duration timeout) {
         this.timeout = timeout;
+    }
+
+    public int getMaxBufferedResponseBytes() {
+        return maxBufferedResponseBytes;
+    }
+
+    public void setMaxBufferedResponseBytes(int maxBufferedResponseBytes) {
+        this.maxBufferedResponseBytes = maxBufferedResponseBytes;
     }
 
     public Integer getMaxConcurrentCalls() {
@@ -242,6 +255,9 @@ public class AiSdkProperties {
         /** HTTP connection and request timeout used only by this named client. */
         private Duration timeout = AiClient.DEFAULT_TIMEOUT;
 
+        /** Maximum bytes buffered for one response owned by this named client. */
+        private int maxBufferedResponseBytes = AiClient.DEFAULT_MAX_BUFFERED_RESPONSE_BYTES;
+
         /** Optional active-call limit used only by this named client. */
         private Integer maxConcurrentCalls;
 
@@ -305,6 +321,14 @@ public class AiSdkProperties {
 
         public void setTimeout(Duration timeout) {
             this.timeout = timeout;
+        }
+
+        public int getMaxBufferedResponseBytes() {
+            return maxBufferedResponseBytes;
+        }
+
+        public void setMaxBufferedResponseBytes(int maxBufferedResponseBytes) {
+            this.maxBufferedResponseBytes = maxBufferedResponseBytes;
         }
 
         public Integer getMaxConcurrentCalls() {

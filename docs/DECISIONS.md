@@ -556,3 +556,26 @@ Implications:
   tracking failure, while an acquired permit still spans retries and complete stream consumption.
 - Default and named Spring clients remain independent. This is local admission control, not provider
   rate limiting or automatic retry policy, and no coordinate, version, tag, or Release changes.
+
+## 2026-08-06 - Bound Only Responses the SDK Buffers
+
+Decision: Apply a configurable 16 MiB default ceiling to non-streaming JSON bodies and stream-opening
+error bodies. Keep successful event streams incremental instead of imposing a total output quota.
+
+Context:
+
+- The JDK string body handler otherwise materializes arbitrary success and error bodies before the
+  provider adapter can validate their shape.
+- Streaming successes are consumed incrementally, but non-2xx stream responses are buffered so the
+  SDK can expose a structured provider error.
+
+Implications:
+
+- A declared oversized body is cancelled before delivery, while chunked delivery is counted and
+  cancelled as soon as a delivered chunk crosses the configured limit.
+- `AiResponseTooLargeException` contains status and byte counts but no body, prompt, output, model,
+  endpoint, or credential data; logical-call telemetry classifies it as an ordinary bounded failure.
+- Retry diagnostics may omit an oversized intermediate error payload but still follow the configured
+  status retry policy without exceeding the body limit.
+- Core and Spring Boot clients can raise or lower the limit independently. This work changes no
+  coordinate, tag, version, or Release.

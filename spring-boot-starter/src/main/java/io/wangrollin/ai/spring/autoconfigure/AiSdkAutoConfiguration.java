@@ -54,6 +54,7 @@ public class AiSdkAutoConfiguration {
                 .providerPreset(properties.requireProviderPreset())
                 .provider(properties.requireProvider())
                 .timeout(properties.requireTimeout())
+                .maxBufferedResponseBytes(properties.getMaxBufferedResponseBytes())
                 .retryPolicy(retryPolicy(properties.getRetry()));
 
         eventListener.ifAvailable(builder::eventListener);
@@ -121,6 +122,7 @@ public class AiSdkAutoConfiguration {
                 .providerPreset(properties.requireProviderPreset(prefix))
                 .provider(properties.requireProvider(prefix))
                 .timeout(properties.requireTimeout(prefix))
+                .maxBufferedResponseBytes(properties.getMaxBufferedResponseBytes())
                 .retryPolicy(retryPolicy(properties.getRetry()));
 
         eventListener.ifAvailable(builder::eventListener);

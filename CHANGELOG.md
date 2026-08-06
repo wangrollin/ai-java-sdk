@@ -7,6 +7,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- A 16 MiB default ceiling for JSON and provider-error response bodies buffered by Chat, Responses,
+  and Embeddings calls, with per-client configuration and a typed `AiResponseTooLargeException`.
 - Optional per-client waiting-call limits that reject excess work before transport with a typed
   `AiConcurrencyRejectedException` and metadata-safe `CONCURRENCY_REJECTED` logical-call outcome.
 - One metadata-safe logical-call completion event across queueing, retries, parsing, and full stream

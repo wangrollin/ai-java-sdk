@@ -11,7 +11,6 @@ import io.wangrollin.ai.embedding.EmbeddingResult;
 import io.wangrollin.ai.embedding.EmbeddingUsage;
 import io.wangrollin.ai.error.AiCallCancelledException;
 import io.wangrollin.ai.error.AiDeadlineExceededException;
-import io.wangrollin.ai.error.AiError;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.internal.control.AiCallControl;
@@ -21,10 +20,12 @@ import io.wangrollin.ai.internal.control.AiLogicalCall;
 import io.wangrollin.ai.internal.http.AiHttpExecutor;
 import io.wangrollin.ai.internal.http.AiHttpRequestSpec;
 import io.wangrollin.ai.internal.http.AiHttpResult;
+import io.wangrollin.ai.internal.http.AiResponseBodyHandlers;
 import io.wangrollin.ai.internal.provider.AiProviderAdapter;
 import io.wangrollin.ai.internal.provider.AnthropicProviderAdapter;
 import io.wangrollin.ai.internal.provider.OpenAiCompatibleProviderAdapter;
 import io.wangrollin.ai.internal.provider.ProviderRequestSpec;
+import io.wangrollin.ai.internal.provider.ProviderResponseSupport;
 import io.wangrollin.ai.response.ResponseRequest;
 import io.wangrollin.ai.response.ResponseResult;
 import io.wangrollin.ai.response.ResponseStream;
@@ -59,6 +60,11 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
      */
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30);
 
+    /**
+     * Default maximum body size for responses buffered for JSON parsing.
+     */
+    public static final int DEFAULT_MAX_BUFFERED_RESPONSE_BYTES = 16 * 1024 * 1024;
+
     private static final String API_KEY_HEADER_PLACEHOLDER = "{apiKey}";
 
     private final String apiKey;
@@ -70,6 +76,8 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     private final AiHttpExecutor httpExecutor;
     private final AiConcurrencyLimiter concurrencyLimiter;
     private final AiEventListener eventListener;
+    private final HttpResponse.BodyHandler<String> bufferedResponseHandler;
+    private final HttpResponse.BodyHandler<InputStream> streamingResponseHandler;
 
     private AiClient(Builder builder) {
         this.apiKey = requireText(builder.apiKey, "apiKey");
@@ -83,6 +91,14 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         if (this.timeout.isZero() || this.timeout.isNegative()) {
             throw new IllegalArgumentException("timeout must be positive");
         }
+        int maxBufferedResponseBytes = builder.maxBufferedResponseBytes == null
+                ? DEFAULT_MAX_BUFFERED_RESPONSE_BYTES
+                : builder.maxBufferedResponseBytes;
+        if (maxBufferedResponseBytes < 1) {
+            throw new IllegalArgumentException("maxBufferedResponseBytes must be positive");
+        }
+        this.bufferedResponseHandler = AiResponseBodyHandlers.limitedString(maxBufferedResponseBytes);
+        this.streamingResponseHandler = AiResponseBodyHandlers.streaming(maxBufferedResponseBytes);
         this.providerAdapter = providerAdapter(builder.provider == null ? providerPreset.provider() : builder.provider);
         this.concurrencyLimiter = AiConcurrencyLimiter.configured(builder.maxConcurrentCalls, builder.maxQueuedCalls);
         RetryPolicy retryPolicy = builder.retryPolicy == null ? RetryPolicy.none() : builder.retryPolicy;
@@ -142,7 +158,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     false,
-                    providerRequest.body()), HttpResponse.BodyHandlers.ofString(), control);
+                    providerRequest.body()), bufferedResponseHandler, control);
             HttpResponse<String> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 checkCallControl(
@@ -150,7 +166,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                 httpExecutor.emitPayloadFailure(
                         providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
                         response.statusCode(), response.body());
-                AiException exception = providerResponseException(
+                AiException exception = ProviderResponseSupport.providerError(providerAdapter,
                         "Embedding request", response.statusCode(), response.body());
                 httpExecutor.emitFailure(
                         providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
@@ -163,7 +179,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                         providerRequest.operation(), providerRequest.model(), providerRequest.path(), false,
                         response.statusCode(), response.body());
                 EmbeddingResult embeddingResult = providerAdapter.parseEmbeddingResult(response.body());
-                validateEmbeddingResult(request, embeddingResult);
+                ProviderResponseSupport.validateEmbeddings(request, embeddingResult);
                 control.throwIfStopped("Embedding request");
                 EmbeddingUsage usage = embeddingResult.usage();
                 httpExecutor.emitSuccess(
@@ -216,7 +232,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    providerRequest.body()), HttpResponse.BodyHandlers.ofString(), control);
+                    providerRequest.body()), bufferedResponseHandler, control);
             HttpResponse<String> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 checkCallControl(control, "Chat request", providerRequest, result, response.statusCode());
@@ -227,7 +243,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                         providerRequest.stream(),
                         response.statusCode(),
                         response.body());
-                AiException exception = providerResponseException(
+                AiException exception = ProviderResponseSupport.providerError(providerAdapter,
                         "Chat request", response.statusCode(), response.body());
                 httpExecutor.emitFailure(
                         providerRequest.operation(),
@@ -311,15 +327,15 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    providerRequest.body()), HttpResponse.BodyHandlers.ofInputStream(), control);
+                    providerRequest.body()), streamingResponseHandler, control);
             HttpResponse<InputStream> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 String errorBody;
                 try {
                     errorBody = readBodyWithControl(
                             response.body(), control, "Streaming chat request");
-                } catch (AiCallCancelledException | AiDeadlineExceededException failure) {
-                    emitCallControlFailure(providerRequest, result, response.statusCode(), failure);
+                } catch (AiException failure) {
+                    emitAttemptFailure(providerRequest, result, response.statusCode(), failure);
                     throw failure;
                 }
                 httpExecutor.emitPayloadFailure(
@@ -329,7 +345,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                         providerRequest.stream(),
                         response.statusCode(),
                         errorBody);
-                AiException exception = providerResponseException(
+                AiException exception = ProviderResponseSupport.providerError(providerAdapter,
                         "Streaming chat request",
                         response.statusCode(),
                         errorBody);
@@ -423,7 +439,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    providerRequest.body()), HttpResponse.BodyHandlers.ofString(), control);
+                    providerRequest.body()), bufferedResponseHandler, control);
             HttpResponse<String> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 checkCallControl(
@@ -435,7 +451,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                         providerRequest.stream(),
                         response.statusCode(),
                         response.body());
-                AiException exception = providerResponseException(
+                AiException exception = ProviderResponseSupport.providerError(providerAdapter,
                         "Response request", response.statusCode(), response.body());
                 httpExecutor.emitFailure(
                         providerRequest.operation(),
@@ -519,15 +535,15 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    providerRequest.body()), HttpResponse.BodyHandlers.ofInputStream(), control);
+                    providerRequest.body()), streamingResponseHandler, control);
             HttpResponse<InputStream> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 String errorBody;
                 try {
                     errorBody = readBodyWithControl(
                             response.body(), control, "Streaming response request");
-                } catch (AiCallCancelledException | AiDeadlineExceededException failure) {
-                    emitCallControlFailure(providerRequest, result, response.statusCode(), failure);
+                } catch (AiException failure) {
+                    emitAttemptFailure(providerRequest, result, response.statusCode(), failure);
                     throw failure;
                 }
                 httpExecutor.emitPayloadFailure(
@@ -537,7 +553,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                         providerRequest.stream(),
                         response.statusCode(),
                         errorBody);
-                AiException exception = providerResponseException(
+                AiException exception = ProviderResponseSupport.providerError(providerAdapter,
                         "Streaming response request",
                         response.statusCode(),
                         errorBody);
@@ -612,12 +628,12 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         try {
             control.throwIfStopped(requestDescription);
         } catch (AiCallCancelledException | AiDeadlineExceededException failure) {
-            emitCallControlFailure(providerRequest, result, statusCode, failure);
+            emitAttemptFailure(providerRequest, result, statusCode, failure);
             throw failure;
         }
     }
 
-    private void emitCallControlFailure(
+    private void emitAttemptFailure(
             ProviderRequestSpec providerRequest,
             AiHttpResult<?> result,
             int statusCode,
@@ -710,21 +726,6 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         return baseUri.resolve(providerRequest.relativePath());
     }
 
-    private static void validateEmbeddingResult(EmbeddingRequest request, EmbeddingResult result) {
-        if (result.embeddings().size() != request.inputs().size()) {
-            throw new AiException("Embedding response count does not match request input count");
-        }
-        for (int index = 0; index < result.embeddings().size(); index++) {
-            var embedding = result.embeddings().get(index);
-            if (embedding.index() != index) {
-                throw new AiException("Embedding response indices must cover every request input");
-            }
-            if (request.dimensions() != null && embedding.vector().size() != request.dimensions()) {
-                throw new AiException("Embedding response vector dimensions do not match the request");
-            }
-        }
-    }
-
     private HttpRequest.Builder providerHttpRequestBuilder(ProviderRequestSpec providerRequest) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(providerUri(providerRequest));
         providerRequest.headers().forEach((name, value) ->
@@ -761,26 +762,6 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         };
     }
 
-    private static String summarize(String body) {
-        if (body == null || body.isBlank()) {
-            return "<empty body>";
-        }
-        String normalized = body.replaceAll("\\s+", " ").trim();
-        if (normalized.length() <= 500) {
-            return normalized;
-        }
-        return normalized.substring(0, 500) + "...";
-    }
-
-    private AiException providerResponseException(String requestDescription, int statusCode, String body) {
-        AiError error = providerAdapter.parseError(body);
-        String detail = error != null && error.message() != null ? error.message() : summarize(body);
-        return new AiException(
-                requestDescription + " failed with HTTP status " + statusCode + ": " + detail,
-                statusCode,
-                error);
-    }
-
     /**
      * Builder for {@link AiClient}.
      */
@@ -797,6 +778,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         private HttpClient httpClient;
         private AiProvider provider;
         private AiProviderPreset providerPreset;
+        private Integer maxBufferedResponseBytes;
         private Integer maxConcurrentCalls;
         private Integer maxQueuedCalls;
 
@@ -901,6 +883,18 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
          */
         public Builder retryPolicy(RetryPolicy retryPolicy) {
             this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy must not be null");
+            return this;
+        }
+
+        /**
+         * Limits each response body buffered for JSON or provider-error parsing.
+         * Successful event streams remain incremental and are not capped here.
+         *
+         * @param maxBufferedResponseBytes positive byte limit
+         * @return this builder
+         */
+        public Builder maxBufferedResponseBytes(int maxBufferedResponseBytes) {
+            this.maxBufferedResponseBytes = maxBufferedResponseBytes;
             return this;
         }
 

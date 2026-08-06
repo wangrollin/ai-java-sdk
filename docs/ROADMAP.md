@@ -228,6 +228,28 @@ Outcome:
 - Default and named Spring Boot clients configure independent `max-queued-calls` values without
   changing coordinates, tags, versions, or Releases.
 
+## M10 - Bounded Buffered Responses
+
+Status: completed (2026-08-06)
+
+Intent:
+
+- Prevent malformed or unexpectedly large JSON success and provider-error responses from consuming
+  unbounded heap while the SDK materializes them for parsing or redacted diagnostics.
+- Keep successful event streams incremental, while applying the same bound to error bodies read
+  before a Chat or Responses stream can be returned.
+
+Outcome:
+
+- Chat, Responses, and Embeddings buffered bodies have a conservative 16 MiB default ceiling that
+  applications can adjust per `AiClient` without changing provider payloads.
+- Declared oversize bodies are cancelled before delivery; chunked bodies are counted incrementally
+  and cancelled as soon as a delivered chunk crosses the limit.
+- `AiResponseTooLargeException` exposes only status and byte counts, and retry diagnostics never
+  bypass the limit or turn an otherwise valid status retry into extra buffering.
+- Default and named Spring Boot clients configure independent `max-buffered-response-bytes` values
+  without changing coordinates, tags, versions, or Releases.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

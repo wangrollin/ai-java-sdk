@@ -456,7 +456,7 @@ class AiSdkAutoConfigurationTest {
     }
 
     @Test
-    void bindsIndependentConcurrencyLimitsAndRejectsInvalidValues() throws Exception {
+    void bindsIndependentResourceLimitsAndRejectsInvalidValues() throws Exception {
         startServer(exchange -> respond(exchange, 200, """
                 {"choices":[{"message":{"content":"ok"}}]}
                 """));
@@ -466,20 +466,30 @@ class AiSdkAutoConfigurationTest {
                 .withPropertyValues(
                         "ai.sdk.max-concurrent-calls=2",
                         "ai.sdk.max-queued-calls=4",
+                        "ai.sdk.max-buffered-response-bytes=1024",
                         "ai.sdk.clients.batch.api-key=batch-key",
                         "ai.sdk.clients.batch.base-url=" + baseUrl(),
                         "ai.sdk.clients.batch.model=batch-model",
                         "ai.sdk.clients.batch.max-concurrent-calls=3",
-                        "ai.sdk.clients.batch.max-queued-calls=5")
+                        "ai.sdk.clients.batch.max-queued-calls=5",
+                        "ai.sdk.clients.batch.max-buffered-response-bytes=2048")
                 .run(context -> {
                     AiSdkProperties properties = context.getBean(AiSdkProperties.class);
                     assertEquals(2, properties.getMaxConcurrentCalls());
                     assertEquals(4, properties.getMaxQueuedCalls());
+                    assertEquals(1024, properties.getMaxBufferedResponseBytes());
                     assertEquals(3, properties.getClients().get("batch").getMaxConcurrentCalls());
                     assertEquals(5, properties.getClients().get("batch").getMaxQueuedCalls());
+                    assertEquals(2048, properties.getClients().get("batch").getMaxBufferedResponseBytes());
                     assertEquals(List.of("default", "batch"),
                             List.copyOf(context.getBean(AiClientRegistry.class).names()));
                 });
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues("ai.sdk.max-buffered-response-bytes=0")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "maxBufferedResponseBytes must be positive")));
 
         contextRunner
                 .withPropertyValues(requiredProperties())

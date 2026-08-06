@@ -15,29 +15,26 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M9 - Bounded Concurrency Admission
+Name: M10 - Bounded Buffered Responses
 
-Status: completed (2026-08-05)
+Status: completed (2026-08-06)
 
 Goal:
 
-- Prevent a configured client bulkhead from accumulating an unlimited number of blocked callers
-  while long-running or streaming calls retain active slots.
-- Reject overload before provider request construction with a typed, metadata-safe failure that
-  applications can map independently from provider errors.
-- Preserve the existing unbounded default and fair, cancellation-aware queue behavior unless an
-  application explicitly configures waiting-call capacity.
+- Bound the JSON and provider-error bodies materialized by the SDK before parsing or diagnostics.
+- Fail with byte-count metadata but no provider content when a declared or incrementally delivered
+  response exceeds the local ceiling.
+- Preserve incremental successful stream consumption while bounding stream-opening error bodies.
 
 Completion criteria:
 
-- `AiClient.Builder.maxQueuedCalls(...)` accepts a non-negative capacity only alongside
-  `maxConcurrentCalls(...)`; zero is fail-fast and omission preserves unlimited waiting.
-- Queue overflow creates no HTTP attempt, throws `AiConcurrencyRejectedException`, and emits exactly
-  one logical call with `CONCURRENCY_REJECTED` and zero queue duration.
-- Fairly admitted calls retain cancellation and deadline behavior, and all queue exits return their
-  waiting capacity without leaking an active permit.
-- Default and named Spring Boot clients configure limits independently, and focused plus both
-  full-reactor verification paths pass without version or Release work.
+- Chat, Responses, and Embeddings enforce a 16 MiB default buffered response limit, adjustable to a
+  positive byte count per client.
+- Content-Length and chunked delivery paths cancel promptly and raise `AiResponseTooLargeException`
+  with no response content in the exception or lifecycle event.
+- Retryable stream errors remain retryable when optional payload diagnostics skip an oversized body.
+- Default and named Spring Boot clients configure limits independently, and focused plus both full
+  reactor verification paths pass without version or Release work.
 
 ## M2 Audit Result
 
@@ -49,6 +46,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-06: Added a configurable 16 MiB default ceiling for buffered Chat, Responses, Embeddings,
+  and stream-opening error bodies. Declared and incrementally observed overflow closes transport and
+  raises a metadata-only typed failure; default and named Spring clients configure limits separately.
 - 2026-08-05: Added optional per-client waiting-call limits on top of the existing fair active-call
   bulkhead. Full queues now reject before transport with a typed exception and bounded logical-call
   outcome; zero enables fail-fast admission, default and named Spring clients configure capacity
@@ -198,8 +198,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
-3. Evaluate a conservative buffered response-body size ceiling before adding broader provider API
-   surface, so malformed success or error responses cannot consume unbounded heap.
+3. Evaluate a per-event ceiling for malformed successful SSE streams without imposing a total
+   byte quota on legitimate long-running streams.
 
 ## Long-Term Goal Review
 

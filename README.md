@@ -65,6 +65,7 @@ The SDK now includes the first production-oriented layers around that foundation
 - [x] Per-call stream idle timeouts for stalled Chat and Responses body reads.
 - [x] Optional per-client active and waiting-call limits with cancellation-aware backpressure and
   fail-fast overload rejection.
+- [x] Bounded buffered response bodies with an adjustable 16 MiB default and typed overflow failure.
 - [x] Compilable examples for chat, streaming, responses, tool calling, diagnostics, metrics, and tests.
 
 ## Spring Boot Workflow Example
@@ -159,9 +160,10 @@ through GitHub Releases rather than a public Maven repository. Build the tag loc
 all SDK modules on the same version.
 
 The current `main` branch additionally contains unreleased per-call cancellation, end-to-end and
-stream-idle timeout controls, optional per-client concurrency limits, bounded waiting queues, and
-logical-call telemetry. Its Maven coordinates intentionally remain unchanged for this development
-iteration; no newer artifact or GitHub Release has been published.
+stream-idle timeout controls, optional per-client concurrency limits, bounded waiting queues,
+logical-call telemetry, and buffered response-body limits. Its Maven coordinates intentionally
+remain unchanged for this development iteration; no newer artifact or GitHub Release has been
+published.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for release contents and
 [`docs/UPGRADING.md`](docs/UPGRADING.md) for the `0.1.0` to `0.2.0` migration requirements.
@@ -628,6 +630,27 @@ quota shared by separately constructed clients. Queued cancellation and total de
 waiting capacity. When an event listener is configured, terminal `AiCallEvent` values expose whether
 admission queued and how long it waited.
 
+## Buffered Response Limits
+
+Chat, Responses, and Embeddings calls buffer JSON before parsing it. To prevent a malformed success
+or error response from growing heap use without bound, `AiClient` caps those bodies at 16 MiB by
+default. Configure a different positive byte limit when a legitimate embedding batch or model output
+needs more or less headroom:
+
+```java
+AiClient client = AiClient.builder()
+    .apiKey(System.getenv("OPENAI_API_KEY"))
+    .baseUrl(System.getenv("OPENAI_BASE_URL"))
+    .defaultModel("gpt-4.1-mini")
+    .maxBufferedResponseBytes(8 * 1024 * 1024)
+    .build();
+```
+
+An oversized body is cancelled or closed as soon as its declared or observed byte count exceeds the
+limit and raises `AiResponseTooLargeException`. The exception contains only the HTTP status and byte
+counts, never response content. Successful event streams remain incremental and are not subject to a
+whole-stream byte cap; HTTP error bodies encountered while opening a stream are bounded.
+
 ## Responses API
 
 The SDK also includes an OpenAI-compatible Responses API client for text output. It reuses the same
@@ -811,6 +834,7 @@ ai.sdk.provider=openai-compatible
 ai.sdk.provider-preset=openai
 ai.sdk.base-url=${OPENAI_BASE_URL}
 ai.sdk.timeout=30s
+ai.sdk.max-buffered-response-bytes=16777216
 ai.sdk.max-concurrent-calls=32
 ai.sdk.max-queued-calls=64
 ai.sdk.retry.enabled=true
@@ -847,6 +871,7 @@ or `java.net.http.HttpClient` beans, the starter passes them into the SDK builde
 disabled unless `ai.sdk.retry.enabled=true` is set, matching the core SDK default behavior. Omit
 `ai.sdk.max-concurrent-calls` to preserve unbounded concurrency. `ai.sdk.max-queued-calls` requires
 an active-call limit; omit it for unlimited waiting or set it to zero for fail-fast admission.
+`ai.sdk.max-buffered-response-bytes` defaults independently to 16 MiB and must remain positive.
 `ai.sdk.provider` defaults to `openai-compatible`, so applications can omit it until they need to
 make provider protocol selection explicit across environments. `ai.sdk.provider-preset` defaults to
 `openai`; use `ai.sdk.provider=anthropic` and `ai.sdk.provider-preset=anthropic` for Claude. Always
@@ -856,8 +881,8 @@ set `ai.sdk.base-url`; presets expose reference endpoints but do not bind the ru
 
 Applications that use separate provider accounts or endpoints can configure additional clients
 under `ai.sdk.clients.<name>`. Each named client is fully independent and must provide its own
-credentials, base URL, and model. Timeout, retry, and concurrency-limit settings use their normal
-SDK defaults when omitted, but never inherit overrides from the default client.
+credentials, base URL, and model. Timeout, retry, buffered-response, and concurrency-limit settings
+use their normal SDK defaults when omitted, but never inherit overrides from the default client.
 
 ```properties
 ai.sdk.clients.embeddings.api-key=${EMBEDDING_API_KEY}
@@ -867,6 +892,7 @@ ai.sdk.clients.embeddings.embedding-model=text-embedding-3-small
 ai.sdk.clients.embeddings.provider=openai-compatible
 ai.sdk.clients.embeddings.provider-preset=openai
 ai.sdk.clients.embeddings.timeout=30s
+ai.sdk.clients.embeddings.max-buffered-response-bytes=16777216
 ai.sdk.clients.embeddings.max-concurrent-calls=8
 ai.sdk.clients.embeddings.max-queued-calls=16
 ai.sdk.clients.embeddings.retry.enabled=true
