@@ -1,6 +1,7 @@
 package io.wangrollin.ai.response;
 
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.error.AiStreamEventTooLargeException;
 import io.wangrollin.ai.internal.openai.OpenAiResponseCodec;
 import org.junit.jupiter.api.Test;
 
@@ -88,6 +89,27 @@ class ResponseStreamTest {
         assertSame(exception, failures.get(0));
         assertEquals(1, exception.getSuppressed().length);
         assertEquals("Failed to close response stream", exception.getSuppressed()[0].getMessage());
+    }
+
+    @Test
+    void rejectsOversizedEventAndClosesResponseBody() {
+        CloseTrackingInputStream inputStream = new CloseTrackingInputStream("data: private\n\n");
+        List<AiException> failures = new ArrayList<>();
+        ResponseStream stream = new ResponseStream(
+                inputStream,
+                data -> new ResponseDelta(data, false),
+                failures::add,
+                8);
+
+        AiStreamEventTooLargeException failure = assertThrows(
+                AiStreamEventTooLargeException.class,
+                () -> stream.iterator().hasNext());
+
+        assertEquals(8, failure.maxBytes());
+        assertEquals(9, failure.observedBytes());
+        assertFalse(failure.getMessage().contains("private"));
+        assertTrue(inputStream.closed());
+        assertEquals(List.of(failure), failures);
     }
 
     private static final class CloseTrackingInputStream extends ByteArrayInputStream {

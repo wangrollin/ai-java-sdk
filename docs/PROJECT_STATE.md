@@ -15,24 +15,24 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M10 - Bounded Buffered Responses
+Name: M11 - Bounded Streaming Events
 
-Status: completed (2026-08-06)
+Status: completed (2026-08-07)
 
 Goal:
 
-- Bound the JSON and provider-error bodies materialized by the SDK before parsing or diagnostics.
-- Fail with byte-count metadata but no provider content when a declared or incrementally delivered
-  response exceeds the local ceiling.
-- Preserve incremental successful stream consumption while bounding stream-opening error bodies.
+- Bound one malformed successful SSE event before line reading or field joining can allocate without
+  limit.
+- Preserve incremental long-running streams by resetting the byte count at every event boundary.
+- Fail through the existing stream cleanup path with byte-count metadata but no provider content.
 
 Completion criteria:
 
-- Chat, Responses, and Embeddings enforce a 16 MiB default buffered response limit, adjustable to a
-  positive byte count per client.
-- Content-Length and chunked delivery paths cancel promptly and raise `AiResponseTooLargeException`
-  with no response content in the exception or lifecycle event.
-- Retryable stream errors remain retryable when optional payload diagnostics skip an oversized body.
+- Chat, Responses, and Anthropic successful streams enforce a configurable 1 MiB per-event default
+  against raw field bytes before UTF-8 decoding.
+- Oversized events raise `AiStreamEventTooLargeException`, close the response body, and expose no
+  generated text, tool arguments, or provider event data.
+- Multiple individually valid events can exceed the limit in aggregate without failure.
 - Default and named Spring Boot clients configure limits independently, and focused plus both full
   reactor verification paths pass without version or Release work.
 
@@ -46,6 +46,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-07: Added a configurable 1 MiB default ceiling for each successful Chat, Responses, or
+  Anthropic SSE event. Raw field bytes are bounded before string allocation, the count resets between
+  events, and typed content-safe overflow follows existing response cleanup and failure telemetry.
 - 2026-08-06: Added a configurable 16 MiB default ceiling for buffered Chat, Responses, Embeddings,
   and stream-opening error bodies. Declared and incrementally observed overflow closes transport and
   raises a metadata-only typed failure; default and named Spring clients configure limits separately.
@@ -169,6 +172,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   leaked streams can therefore hold capacity just as they can leak response bodies.
 - A stream idle timeout only runs while application code is actively reading; callers that abandon
   a returned stream without closing it can still retain its HTTP body and concurrency slot.
+- The stream-event limit protects allocation per SSE event, not cumulative output volume; applications
+  expecting unusually large single tool-argument events may need to raise the per-client default.
 - Logical-call telemetry is terminal rather than a live gauge; an abandoned unclosed stream cannot
   emit its completion or expose a current queue-depth snapshot.
 - Bounded admission is local to one client and does not replace application-wide request limits,
@@ -198,8 +203,6 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
-3. Evaluate a per-event ceiling for malformed successful SSE streams without imposing a total
-   byte quota on legitimate long-running streams.
 
 ## Long-Term Goal Review
 

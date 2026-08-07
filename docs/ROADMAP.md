@@ -250,6 +250,26 @@ Outcome:
 - Default and named Spring Boot clients configure independent `max-buffered-response-bytes` values
   without changing coordinates, tags, versions, or Releases.
 
+## M11 - Bounded Streaming Events
+
+Status: completed (2026-08-07)
+
+Intent:
+
+- Prevent a malformed successful SSE event from causing unbounded line or event allocation before
+  provider JSON parsing can reject it.
+- Bound individual events without imposing a cumulative byte quota on legitimate long-running
+  Chat, Responses, or Anthropic streams.
+
+Outcome:
+
+- A shared incremental SSE reader enforces a configurable 1 MiB default against raw field bytes
+  before UTF-8 decoding and resets the count at every event boundary.
+- `AiStreamEventTooLargeException` exposes only configured and observed byte counts; overflow closes
+  the response body and follows the existing safe stream-failure and logical-call cleanup path.
+- Core and Spring Boot default and named clients configure independent `max-stream-event-bytes`
+  values without changing coordinates, tags, versions, or Releases.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

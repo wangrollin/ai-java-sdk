@@ -22,10 +22,9 @@ import io.wangrollin.ai.internal.http.AiHttpRequestSpec;
 import io.wangrollin.ai.internal.http.AiHttpResult;
 import io.wangrollin.ai.internal.http.AiResponseBodyHandlers;
 import io.wangrollin.ai.internal.provider.AiProviderAdapter;
-import io.wangrollin.ai.internal.provider.AnthropicProviderAdapter;
-import io.wangrollin.ai.internal.provider.OpenAiCompatibleProviderAdapter;
 import io.wangrollin.ai.internal.provider.ProviderRequestSpec;
 import io.wangrollin.ai.internal.provider.ProviderResponseSupport;
+import io.wangrollin.ai.internal.sse.SseEventReader;
 import io.wangrollin.ai.response.ResponseRequest;
 import io.wangrollin.ai.response.ResponseResult;
 import io.wangrollin.ai.response.ResponseStream;
@@ -65,6 +64,11 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
      */
     public static final int DEFAULT_MAX_BUFFERED_RESPONSE_BYTES = 16 * 1024 * 1024;
 
+    /**
+     * Default maximum field bytes accepted in one server-sent event.
+     */
+    public static final int DEFAULT_MAX_STREAM_EVENT_BYTES = SseEventReader.DEFAULT_MAX_EVENT_BYTES;
+
     private static final String API_KEY_HEADER_PLACEHOLDER = "{apiKey}";
 
     private final String apiKey;
@@ -76,17 +80,18 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     private final AiHttpExecutor httpExecutor;
     private final AiConcurrencyLimiter concurrencyLimiter;
     private final AiEventListener eventListener;
+    private final int maxStreamEventBytes;
     private final HttpResponse.BodyHandler<String> bufferedResponseHandler;
     private final HttpResponse.BodyHandler<InputStream> streamingResponseHandler;
 
     private AiClient(Builder builder) {
-        this.apiKey = requireText(builder.apiKey, "apiKey");
+        this.apiKey = AiClientConfiguration.requireText(builder.apiKey, "apiKey");
         AiProviderPreset providerPreset = builder.providerPreset == null ? AiProviderPreset.OPENAI : builder.providerPreset;
-        this.baseUri = normalizeBaseUri(builder.baseUrl);
-        this.defaultModel = requireText(builder.defaultModel, "defaultModel");
+        this.baseUri = AiClientConfiguration.normalizeBaseUri(builder.baseUrl);
+        this.defaultModel = AiClientConfiguration.requireText(builder.defaultModel, "defaultModel");
         this.defaultEmbeddingModel = builder.defaultEmbeddingModel == null
                 ? this.defaultModel
-                : requireText(builder.defaultEmbeddingModel, "defaultEmbeddingModel");
+                : AiClientConfiguration.requireText(builder.defaultEmbeddingModel, "defaultEmbeddingModel");
         this.timeout = builder.timeout == null ? DEFAULT_TIMEOUT : builder.timeout;
         if (this.timeout.isZero() || this.timeout.isNegative()) {
             throw new IllegalArgumentException("timeout must be positive");
@@ -97,9 +102,16 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         if (maxBufferedResponseBytes < 1) {
             throw new IllegalArgumentException("maxBufferedResponseBytes must be positive");
         }
+        this.maxStreamEventBytes = builder.maxStreamEventBytes == null
+                ? DEFAULT_MAX_STREAM_EVENT_BYTES
+                : builder.maxStreamEventBytes;
+        if (this.maxStreamEventBytes < 1) {
+            throw new IllegalArgumentException("maxStreamEventBytes must be positive");
+        }
         this.bufferedResponseHandler = AiResponseBodyHandlers.limitedString(maxBufferedResponseBytes);
         this.streamingResponseHandler = AiResponseBodyHandlers.streaming(maxBufferedResponseBytes);
-        this.providerAdapter = providerAdapter(builder.provider == null ? providerPreset.provider() : builder.provider);
+        this.providerAdapter = AiClientConfiguration.providerAdapter(
+                builder.provider == null ? providerPreset.provider() : builder.provider);
         this.concurrencyLimiter = AiConcurrencyLimiter.configured(builder.maxConcurrentCalls, builder.maxQueuedCalls);
         RetryPolicy retryPolicy = builder.retryPolicy == null ? RetryPolicy.none() : builder.retryPolicy;
         this.eventListener = builder.eventListener == null ? AiEventListener.NOOP : builder.eventListener;
@@ -393,7 +405,8 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
             ChatStream stream = new ChatStream(
                     controlledBody,
                     (event, data) -> providerAdapter.parseChatStreamDelta(event, data),
-                    failureListener);
+                    failureListener,
+                    maxStreamEventBytes);
             lifetimeTransferred = true;
             return stream;
         } catch (RuntimeException failure) {
@@ -601,7 +614,8 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
             ResponseStream stream = new ResponseStream(
                     controlledBody,
                     providerAdapter::parseResponseStreamDelta,
-                    failureListener);
+                    failureListener,
+                    maxStreamEventBytes);
             lifetimeTransferred = true;
             return stream;
         } catch (RuntimeException failure) {
@@ -737,31 +751,6 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         return responseModel == null ? requestModel : responseModel;
     }
 
-    private static URI normalizeBaseUri(String baseUrl) {
-        String value = requireText(baseUrl, "baseUrl");
-        String withTrailingSlash = value.endsWith("/") ? value : value + "/";
-        return URI.create(withTrailingSlash);
-    }
-
-    private static String requireText(String value, String name) {
-        if (value == null) {
-            throw new IllegalArgumentException(name + " must not be null");
-        }
-        if (value.isBlank()) {
-            throw new IllegalArgumentException(name + " must not be blank");
-        }
-        return value;
-    }
-
-    private static AiProviderAdapter providerAdapter(AiProvider provider) {
-        return switch (provider) {
-            // Keep protocol selection public and adapter classes internal so new
-            // providers can be added without freezing the adapter SPI too early.
-            case OPENAI_COMPATIBLE -> new OpenAiCompatibleProviderAdapter();
-            case ANTHROPIC -> new AnthropicProviderAdapter();
-        };
-    }
-
     /**
      * Builder for {@link AiClient}.
      */
@@ -779,6 +768,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         private AiProvider provider;
         private AiProviderPreset providerPreset;
         private Integer maxBufferedResponseBytes;
+        private Integer maxStreamEventBytes;
         private Integer maxConcurrentCalls;
         private Integer maxQueuedCalls;
 
@@ -895,6 +885,19 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
          */
         public Builder maxBufferedResponseBytes(int maxBufferedResponseBytes) {
             this.maxBufferedResponseBytes = maxBufferedResponseBytes;
+            return this;
+        }
+
+        /**
+         * Limits each successful server-sent event before its fields are
+         * decoded or joined. The count resets at every SSE event boundary and
+         * therefore does not cap legitimate long-running streams.
+         *
+         * @param maxStreamEventBytes positive per-event byte limit
+         * @return this builder
+         */
+        public Builder maxStreamEventBytes(int maxStreamEventBytes) {
+            this.maxStreamEventBytes = maxStreamEventBytes;
             return this;
         }
 

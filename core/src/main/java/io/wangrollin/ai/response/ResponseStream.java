@@ -1,12 +1,10 @@
 package io.wangrollin.ai.response;
 
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.internal.sse.SseEventReader;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 import java.util.Objects;
@@ -17,7 +15,7 @@ import java.util.function.Function;
  * Auto-closeable iterator over OpenAI-compatible Responses API stream events.
  */
 public final class ResponseStream implements AutoCloseable, Iterable<ResponseDelta> {
-    private final BufferedReader reader;
+    private final SseEventReader reader;
     private final Function<String, ResponseDelta> deltaParser;
     private final Consumer<AiException> failureListener;
     private boolean closed;
@@ -31,9 +29,25 @@ public final class ResponseStream implements AutoCloseable, Iterable<ResponseDel
             InputStream inputStream,
             Function<String, ResponseDelta> deltaParser,
             Consumer<AiException> failureListener) {
-        this.reader = new BufferedReader(new InputStreamReader(
+        this(inputStream, deltaParser, failureListener, SseEventReader.DEFAULT_MAX_EVENT_BYTES);
+    }
+
+    /**
+     * Creates a response stream with a positive per-event byte ceiling.
+     *
+     * @param inputStream raw server-sent event response body
+     * @param deltaParser parser for each completed event data value
+     * @param failureListener callback for stream read or parse failures
+     * @param maxEventBytes positive per-event byte limit
+     */
+    public ResponseStream(
+            InputStream inputStream,
+            Function<String, ResponseDelta> deltaParser,
+            Consumer<AiException> failureListener,
+            int maxEventBytes) {
+        this.reader = new SseEventReader(
                 Objects.requireNonNull(inputStream, "inputStream must not be null"),
-                StandardCharsets.UTF_8));
+                maxEventBytes);
         this.deltaParser = Objects.requireNonNull(deltaParser, "deltaParser must not be null");
         this.failureListener = Objects.requireNonNull(failureListener, "failureListener must not be null");
     }
@@ -90,12 +104,9 @@ public final class ResponseStream implements AutoCloseable, Iterable<ResponseDel
             return null;
         }
         try {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (!line.startsWith("data:")) {
-                    continue;
-                }
-                String data = line.substring("data:".length()).trim();
+            SseEventReader.Event event;
+            while ((event = reader.readEvent()) != null) {
+                String data = event.data();
                 if (data.isEmpty()) {
                     continue;
                 }

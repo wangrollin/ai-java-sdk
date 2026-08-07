@@ -1,6 +1,7 @@
 package io.wangrollin.ai.chat;
 
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.error.AiStreamEventTooLargeException;
 import io.wangrollin.ai.internal.openai.OpenAiChatCodec;
 import org.junit.jupiter.api.Test;
 
@@ -10,6 +11,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -80,6 +82,65 @@ class ChatStreamTest {
         assertSame(exception, failures.get(0));
         assertEquals(1, exception.getSuppressed().length);
         assertEquals("Failed to close chat stream", exception.getSuppressed()[0].getMessage());
+    }
+
+    @Test
+    void rejectsOversizedUtf8EventBeforeParsingAndReportsSafely() {
+        CloseTrackingInputStream inputStream = new CloseTrackingInputStream("data: 密\n\n");
+        List<AiException> failures = new ArrayList<>();
+        AtomicBoolean parsed = new AtomicBoolean();
+        ChatStream stream = new ChatStream(inputStream, (event, data) -> {
+            parsed.set(true);
+            return new ChatDelta(data, null);
+        }, failures::add, 8);
+
+        AiStreamEventTooLargeException failure = assertThrows(
+                AiStreamEventTooLargeException.class,
+                () -> stream.iterator().hasNext());
+
+        assertEquals(8, failure.maxBytes());
+        assertEquals(9, failure.observedBytes());
+        assertFalse(failure.getMessage().contains("密"));
+        assertFalse(parsed.get());
+        assertTrue(inputStream.closed());
+        assertEquals(List.of(failure), failures);
+    }
+
+    @Test
+    void resetsEventLimitAcrossACompleteLongRunningStream() {
+        byte[] input = "data: a\n\ndata: b\n\ndata: c\n\n".getBytes(StandardCharsets.UTF_8);
+        ChatStream stream = new ChatStream(
+                new ByteArrayInputStream(input),
+                (event, data) -> new ChatDelta(data, null),
+                failure -> {
+                },
+                7);
+
+        List<String> values = new ArrayList<>();
+        for (ChatDelta delta : stream) {
+            values.add(delta.text());
+        }
+
+        assertEquals(List.of("a", "b", "c"), values);
+        assertTrue(input.length > 7);
+    }
+
+    @Test
+    void preservesNamedMultilineEventsWithCrLfFraming() {
+        byte[] input = ("event: custom\r\n"
+                + "data: first\r\n"
+                + "data: second\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        ChatStream stream = new ChatStream(
+                new ByteArrayInputStream(input),
+                (event, data) -> {
+                    assertEquals("custom", event);
+                    return new ChatDelta(data, null);
+                },
+                failure -> {
+                },
+                64);
+
+        assertEquals("first\nsecond", stream.iterator().next().text());
     }
 
     private static final class CloseTrackingInputStream extends ByteArrayInputStream {

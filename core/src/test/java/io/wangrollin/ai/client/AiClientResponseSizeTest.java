@@ -9,7 +9,9 @@ import io.wangrollin.ai.diagnostic.AiPayloadDiagnosticsListener;
 import io.wangrollin.ai.diagnostic.AiPayloadFailureEvent;
 import io.wangrollin.ai.embedding.EmbeddingRequest;
 import io.wangrollin.ai.error.AiResponseTooLargeException;
+import io.wangrollin.ai.error.AiStreamEventTooLargeException;
 import io.wangrollin.ai.response.ResponseRequest;
+import io.wangrollin.ai.response.ResponseStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -46,6 +48,18 @@ class AiClientResponseSizeTest {
                 .build());
 
         assertTrue(failure.getMessage().contains("maxBufferedResponseBytes"));
+    }
+
+    @Test
+    void rejectsNonPositiveStreamEventLimit() {
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () -> AiClient.builder()
+                .apiKey("test-key")
+                .baseUrl("http://localhost")
+                .defaultModel("test-model")
+                .maxStreamEventBytes(0)
+                .build());
+
+        assertTrue(failure.getMessage().contains("maxStreamEventBytes"));
     }
 
     @Test
@@ -119,6 +133,37 @@ class AiClientResponseSizeTest {
 
         assertEquals(2, attempts.get());
         assertEquals(0, diagnostics.failurePayloads.get());
+    }
+
+    @Test
+    void appliesTheSamePerEventLimitToChatAndResponsesStreams() throws Exception {
+        startServer(exchange -> respond(
+                exchange,
+                200,
+                "data: private oversized stream event\n\n",
+                "text/event-stream"));
+        AiClient client = clientBuilder(1024).maxStreamEventBytes(8).build();
+
+        AiStreamEventTooLargeException chatFailure;
+        try (ChatStream stream = client.stream(
+                ChatRequest.builder().message(ChatMessage.user("Hello")).build())) {
+            chatFailure = assertThrows(
+                    AiStreamEventTooLargeException.class,
+                    () -> stream.iterator().hasNext());
+        }
+        AiStreamEventTooLargeException responseFailure;
+        try (ResponseStream stream = client.streamResponse(
+                ResponseRequest.builder().input("Hello").build())) {
+            responseFailure = assertThrows(
+                    AiStreamEventTooLargeException.class,
+                    () -> stream.iterator().hasNext());
+        }
+
+        for (AiStreamEventTooLargeException failure : Set.of(chatFailure, responseFailure)) {
+            assertEquals(8, failure.maxBytes());
+            assertEquals(9, failure.observedBytes());
+            assertFalse(failure.getMessage().contains("private"));
+        }
     }
 
     private AiClient client(int maxBytes) {

@@ -651,6 +651,26 @@ limit and raises `AiResponseTooLargeException`. The exception contains only the 
 counts, never response content. Successful event streams remain incremental and are not subject to a
 whole-stream byte cap; HTTP error bodies encountered while opening a stream are bounded.
 
+## Streaming Event Limits
+
+Successful Chat, Responses, and Anthropic streams are incremental, but one malformed SSE event could
+otherwise grow without bound before it reaches the JSON parser. `AiClient` therefore limits each
+event to 1 MiB by default, counting raw SSE field bytes before decoding them into Java strings:
+
+```java
+AiClient client = AiClient.builder()
+    .apiKey(System.getenv("OPENAI_API_KEY"))
+    .baseUrl(System.getenv("OPENAI_BASE_URL"))
+    .defaultModel("gpt-4.1-mini")
+    .maxStreamEventBytes(2 * 1024 * 1024)
+    .build();
+```
+
+The count resets at every SSE blank-line boundary, so many valid events can exceed the limit in
+aggregate without imposing a total output quota. An oversized event closes the response body and
+raises `AiStreamEventTooLargeException` containing only the configured and observed byte counts,
+never generated text, tool arguments, or other event content.
+
 ## Responses API
 
 The SDK also includes an OpenAI-compatible Responses API client for text output. It reuses the same
@@ -835,6 +855,7 @@ ai.sdk.provider-preset=openai
 ai.sdk.base-url=${OPENAI_BASE_URL}
 ai.sdk.timeout=30s
 ai.sdk.max-buffered-response-bytes=16777216
+ai.sdk.max-stream-event-bytes=1048576
 ai.sdk.max-concurrent-calls=32
 ai.sdk.max-queued-calls=64
 ai.sdk.retry.enabled=true
@@ -872,6 +893,8 @@ disabled unless `ai.sdk.retry.enabled=true` is set, matching the core SDK defaul
 `ai.sdk.max-concurrent-calls` to preserve unbounded concurrency. `ai.sdk.max-queued-calls` requires
 an active-call limit; omit it for unlimited waiting or set it to zero for fail-fast admission.
 `ai.sdk.max-buffered-response-bytes` defaults independently to 16 MiB and must remain positive.
+`ai.sdk.max-stream-event-bytes` likewise defaults independently to 1 MiB and limits each successful
+SSE event rather than the complete stream.
 `ai.sdk.provider` defaults to `openai-compatible`, so applications can omit it until they need to
 make provider protocol selection explicit across environments. `ai.sdk.provider-preset` defaults to
 `openai`; use `ai.sdk.provider=anthropic` and `ai.sdk.provider-preset=anthropic` for Claude. Always
@@ -881,8 +904,9 @@ set `ai.sdk.base-url`; presets expose reference endpoints but do not bind the ru
 
 Applications that use separate provider accounts or endpoints can configure additional clients
 under `ai.sdk.clients.<name>`. Each named client is fully independent and must provide its own
-credentials, base URL, and model. Timeout, retry, buffered-response, and concurrency-limit settings
-use their normal SDK defaults when omitted, but never inherit overrides from the default client.
+credentials, base URL, and model. Timeout, retry, buffered-response, stream-event, and
+concurrency-limit settings use their normal SDK defaults when omitted, but never inherit overrides
+from the default client.
 
 ```properties
 ai.sdk.clients.embeddings.api-key=${EMBEDDING_API_KEY}
@@ -893,6 +917,7 @@ ai.sdk.clients.embeddings.provider=openai-compatible
 ai.sdk.clients.embeddings.provider-preset=openai
 ai.sdk.clients.embeddings.timeout=30s
 ai.sdk.clients.embeddings.max-buffered-response-bytes=16777216
+ai.sdk.clients.embeddings.max-stream-event-bytes=1048576
 ai.sdk.clients.embeddings.max-concurrent-calls=8
 ai.sdk.clients.embeddings.max-queued-calls=16
 ai.sdk.clients.embeddings.retry.enabled=true

@@ -579,3 +579,26 @@ Implications:
   status retry policy without exceeding the body limit.
 - Core and Spring Boot clients can raise or lower the limit independently. This work changes no
   coordinate, tag, version, or Release.
+
+## 2026-08-07 - Bound Raw Bytes Per Streaming Event
+
+Decision: Apply a configurable 1 MiB default ceiling to each successful SSE event before decoding
+field data into Java strings. Reset the count at every event boundary instead of limiting the full
+stream.
+
+Context:
+
+- Incremental response bodies avoid buffering a whole generation, but `BufferedReader.readLine()`
+  can still allocate an unbounded string when a provider sends one malformed line or never terminates
+  an event.
+- Valid long-running generations can contain many small events and should not fail merely because
+  their aggregate output exceeds a local buffered-response limit.
+
+Implications:
+
+- Chat, Responses, and Anthropic streaming share one byte-first SSE reader; field bytes are counted
+  before UTF-8 decoding, and event names plus multiline data retain their existing adapter boundary.
+- `AiStreamEventTooLargeException` reports only maximum and observed byte counts. Existing stream
+  failure handling closes the body, releases concurrency capacity, and emits metadata-safe events.
+- Core and Spring Boot default and named clients can tune the ceiling independently. This work
+  changes no coordinate, tag, version, or Release.

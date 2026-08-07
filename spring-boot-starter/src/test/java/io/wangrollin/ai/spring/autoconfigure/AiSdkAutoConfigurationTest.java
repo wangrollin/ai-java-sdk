@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.wangrollin.ai.chat.ChatMessage;
 import io.wangrollin.ai.chat.ChatRequest;
+import io.wangrollin.ai.chat.ChatStream;
 import io.wangrollin.ai.client.AiChatClient;
 import io.wangrollin.ai.client.AiClient;
 import io.wangrollin.ai.client.AiEmbeddingClient;
@@ -12,6 +13,7 @@ import io.wangrollin.ai.diagnostic.AiPayloadDiagnosticsListener;
 import io.wangrollin.ai.embedding.EmbeddingRequest;
 import io.wangrollin.ai.diagnostic.AiPayloadRequestEvent;
 import io.wangrollin.ai.diagnostic.AiRedactionPolicy;
+import io.wangrollin.ai.error.AiStreamEventTooLargeException;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.testing.FakeAiClient;
@@ -457,9 +459,10 @@ class AiSdkAutoConfigurationTest {
 
     @Test
     void bindsIndependentResourceLimitsAndRejectsInvalidValues() throws Exception {
-        startServer(exchange -> respond(exchange, 200, """
-                {"choices":[{"message":{"content":"ok"}}]}
-                """));
+        String streamedText = "x".repeat(500);
+        startServer(exchange -> respond(exchange, 200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"" + streamedText
+                        + "\"},\"finish_reason\":null}]}\n\n"));
 
         contextRunner
                 .withPropertyValues(requiredProperties())
@@ -467,22 +470,33 @@ class AiSdkAutoConfigurationTest {
                         "ai.sdk.max-concurrent-calls=2",
                         "ai.sdk.max-queued-calls=4",
                         "ai.sdk.max-buffered-response-bytes=1024",
+                        "ai.sdk.max-stream-event-bytes=512",
                         "ai.sdk.clients.batch.api-key=batch-key",
                         "ai.sdk.clients.batch.base-url=" + baseUrl(),
                         "ai.sdk.clients.batch.model=batch-model",
                         "ai.sdk.clients.batch.max-concurrent-calls=3",
                         "ai.sdk.clients.batch.max-queued-calls=5",
-                        "ai.sdk.clients.batch.max-buffered-response-bytes=2048")
+                        "ai.sdk.clients.batch.max-buffered-response-bytes=2048",
+                        "ai.sdk.clients.batch.max-stream-event-bytes=768")
                 .run(context -> {
                     AiSdkProperties properties = context.getBean(AiSdkProperties.class);
                     assertEquals(2, properties.getMaxConcurrentCalls());
                     assertEquals(4, properties.getMaxQueuedCalls());
                     assertEquals(1024, properties.getMaxBufferedResponseBytes());
+                    assertEquals(512, properties.getMaxStreamEventBytes());
                     assertEquals(3, properties.getClients().get("batch").getMaxConcurrentCalls());
                     assertEquals(5, properties.getClients().get("batch").getMaxQueuedCalls());
                     assertEquals(2048, properties.getClients().get("batch").getMaxBufferedResponseBytes());
-                    assertEquals(List.of("default", "batch"),
-                            List.copyOf(context.getBean(AiClientRegistry.class).names()));
+                    assertEquals(768, properties.getClients().get("batch").getMaxStreamEventBytes());
+                    AiClientRegistry registry = context.getBean(AiClientRegistry.class);
+                    assertEquals(List.of("default", "batch"), List.copyOf(registry.names()));
+                    ChatRequest request = ChatRequest.builder().message(ChatMessage.user("Hello")).build();
+                    try (ChatStream stream = registry.get("default").stream(request)) {
+                        assertThrows(AiStreamEventTooLargeException.class, () -> stream.iterator().hasNext());
+                    }
+                    try (ChatStream stream = registry.get("batch").stream(request)) {
+                        assertEquals(streamedText, stream.iterator().next().text());
+                    }
                 });
 
         contextRunner
@@ -490,6 +504,12 @@ class AiSdkAutoConfigurationTest {
                 .withPropertyValues("ai.sdk.max-buffered-response-bytes=0")
                 .run(context -> assertTrue(hasCauseMessage(
                         context.getStartupFailure(), "maxBufferedResponseBytes must be positive")));
+
+        contextRunner
+                .withPropertyValues(requiredProperties())
+                .withPropertyValues("ai.sdk.max-stream-event-bytes=0")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "maxStreamEventBytes must be positive")));
 
         contextRunner
                 .withPropertyValues(requiredProperties())

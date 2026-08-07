@@ -1,12 +1,10 @@
 package io.wangrollin.ai.chat;
 
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.internal.sse.SseEventReader;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 import java.util.Objects;
@@ -21,7 +19,7 @@ import java.util.function.Function;
  * HTTP response body is closed even when stream parsing fails midway.
  */
 public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
-    private final BufferedReader reader;
+    private final SseEventReader reader;
     private final BiFunction<String, String, ChatDelta> deltaParser;
     private final Consumer<AiException> failureListener;
     private boolean closed;
@@ -65,9 +63,26 @@ public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
             InputStream inputStream,
             BiFunction<String, String, ChatDelta> deltaParser,
             Consumer<AiException> failureListener) {
-        this.reader = new BufferedReader(new InputStreamReader(
+        this(inputStream, deltaParser, failureListener, SseEventReader.DEFAULT_MAX_EVENT_BYTES);
+    }
+
+    /**
+     * Creates a stream that rejects an individual SSE event before its field
+     * data can grow beyond the configured byte ceiling.
+     *
+     * @param inputStream raw server-sent event response body
+     * @param deltaParser parser for each completed SSE event
+     * @param failureListener callback for stream read or parse failures
+     * @param maxEventBytes positive per-event byte limit
+     */
+    public ChatStream(
+            InputStream inputStream,
+            BiFunction<String, String, ChatDelta> deltaParser,
+            Consumer<AiException> failureListener,
+            int maxEventBytes) {
+        this.reader = new SseEventReader(
                 Objects.requireNonNull(inputStream, "inputStream must not be null"),
-                StandardCharsets.UTF_8));
+                maxEventBytes);
         this.deltaParser = Objects.requireNonNull(deltaParser, "deltaParser must not be null");
         this.failureListener = Objects.requireNonNull(failureListener, "failureListener must not be null");
     }
@@ -132,40 +147,15 @@ public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
             return null;
         }
         try {
-            String event = null;
-            StringBuilder data = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.isEmpty()) {
-                    ChatDelta delta = parseBufferedDelta(event, data);
-                    if (closed) {
-                        return null;
-                    }
-                    event = null;
-                    data.setLength(0);
-                    if (delta != null) {
-                        return delta;
-                    }
-                    continue;
+            SseEventReader.Event event;
+            while ((event = reader.readEvent()) != null) {
+                ChatDelta delta = parseBufferedDelta(event.name(), event.data());
+                if (closed) {
+                    return null;
                 }
-                if (line.startsWith("event:")) {
-                    event = line.substring("event:".length()).trim();
-                    continue;
+                if (delta != null) {
+                    return delta;
                 }
-                if (!line.startsWith("data:")) {
-                    continue;
-                }
-                if (!data.isEmpty()) {
-                    data.append('\n');
-                }
-                data.append(line.substring("data:".length()).trim());
-            }
-            ChatDelta delta = parseBufferedDelta(event, data);
-            if (closed) {
-                return null;
-            }
-            if (delta != null) {
-                return delta;
             }
             close();
             return null;
@@ -181,16 +171,15 @@ public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
         }
     }
 
-    private ChatDelta parseBufferedDelta(String event, StringBuilder data) {
+    private ChatDelta parseBufferedDelta(String event, String data) {
         if (data.isEmpty()) {
             return null;
         }
-        String payload = data.toString();
-        if ("[DONE]".equals(payload)) {
+        if ("[DONE]".equals(data)) {
             close();
             return null;
         }
-        ChatDelta delta = parseDelta(event, payload);
+        ChatDelta delta = parseDelta(event, data);
         if (!delta.text().isEmpty() || delta.finishReason() != null || !delta.toolCalls().isEmpty()) {
             return delta;
         }
