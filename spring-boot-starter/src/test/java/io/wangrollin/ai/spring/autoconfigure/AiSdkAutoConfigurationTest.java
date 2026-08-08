@@ -458,6 +458,47 @@ class AiSdkAutoConfigurationTest {
     }
 
     @Test
+    void bindsIndependentRequestLimitsAndRejectsInvalidValues() {
+        String[] offlineProperties = {
+                "ai.sdk.api-key=test-key",
+                "ai.sdk.model=test-model",
+                "ai.sdk.base-url=https://example.invalid/v1",
+                "ai.sdk.max-request-bytes=1024"
+        };
+
+        contextRunner
+                .withPropertyValues(offlineProperties)
+                .withPropertyValues(
+                        "ai.sdk.clients.batch.api-key=batch-key",
+                        "ai.sdk.clients.batch.base-url=https://example.invalid/v1",
+                        "ai.sdk.clients.batch.model=batch-model",
+                        "ai.sdk.clients.batch.max-request-bytes=2048")
+                .run(context -> {
+                    AiSdkProperties properties = context.getBean(AiSdkProperties.class);
+                    assertEquals(1024, properties.getMaxRequestBytes());
+                    assertEquals(2048, properties.getClients().get("batch").getMaxRequestBytes());
+                    assertEquals(List.of("default", "batch"),
+                            List.copyOf(context.getBean(AiClientRegistry.class).names()));
+                });
+
+        contextRunner
+                .withPropertyValues(offlineProperties)
+                .withPropertyValues("ai.sdk.max-request-bytes=0")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "maxRequestBytes must be positive")));
+
+        contextRunner
+                .withPropertyValues(offlineProperties)
+                .withPropertyValues(
+                        "ai.sdk.clients.batch.api-key=batch-key",
+                        "ai.sdk.clients.batch.base-url=https://example.invalid/v1",
+                        "ai.sdk.clients.batch.model=batch-model",
+                        "ai.sdk.clients.batch.max-request-bytes=0")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "maxRequestBytes must be positive")));
+    }
+
+    @Test
     void bindsIndependentResourceLimitsAndRejectsInvalidValues() throws Exception {
         String streamedText = "x".repeat(500);
         startServer(exchange -> respond(exchange, 200,

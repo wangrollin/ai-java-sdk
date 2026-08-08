@@ -57,6 +57,11 @@ public class AiSdkProperties {
     private Duration timeout = AiClient.DEFAULT_TIMEOUT;
 
     /**
+     * Maximum serialized UTF-8 bytes accepted for one provider request.
+     */
+    private int maxRequestBytes = AiClient.DEFAULT_MAX_REQUEST_BYTES;
+
+    /**
      * Maximum bytes buffered for one JSON success or provider error response.
      */
     private int maxBufferedResponseBytes = AiClient.DEFAULT_MAX_BUFFERED_RESPONSE_BYTES;
@@ -146,6 +151,14 @@ public class AiSdkProperties {
 
     public void setTimeout(Duration timeout) {
         this.timeout = timeout;
+    }
+
+    public int getMaxRequestBytes() {
+        return maxRequestBytes;
+    }
+
+    public void setMaxRequestBytes(int maxRequestBytes) {
+        this.maxRequestBytes = maxRequestBytes;
     }
 
     public int getMaxBufferedResponseBytes() {
@@ -268,6 +281,9 @@ public class AiSdkProperties {
         /** HTTP connection and request timeout used only by this named client. */
         private Duration timeout = AiClient.DEFAULT_TIMEOUT;
 
+        /** Maximum serialized request bytes accepted by this named client. */
+        private int maxRequestBytes = AiClient.DEFAULT_MAX_REQUEST_BYTES;
+
         /** Maximum bytes buffered for one response owned by this named client. */
         private int maxBufferedResponseBytes = AiClient.DEFAULT_MAX_BUFFERED_RESPONSE_BYTES;
 
@@ -337,6 +353,14 @@ public class AiSdkProperties {
 
         public void setTimeout(Duration timeout) {
             this.timeout = timeout;
+        }
+
+        public int getMaxRequestBytes() {
+            return maxRequestBytes;
+        }
+
+        public void setMaxRequestBytes(int maxRequestBytes) {
+            this.maxRequestBytes = maxRequestBytes;
         }
 
         public int getMaxBufferedResponseBytes() {

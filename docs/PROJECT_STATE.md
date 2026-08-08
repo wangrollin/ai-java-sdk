@@ -15,26 +15,27 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M11 - Bounded Streaming Events
+Name: M12 - Bounded Request Bodies
 
-Status: completed (2026-08-07)
+Status: completed (2026-08-08)
 
 Goal:
 
-- Bound one malformed successful SSE event before line reading or field joining can allocate without
-  limit.
-- Preserve incremental long-running streams by resetting the byte count at every event boundary.
-- Fail through the existing stream cleanup path with byte-count metadata but no provider content.
+- Bound the serialized UTF-8 body shared by Chat, Responses, and Embeddings before HTTP publication.
+- Reject oversized local input without an HTTP attempt, retry, or opt-in payload diagnostic.
+- Expose exact byte counts while keeping prompts, image data, tool arguments, and provider JSON out
+  of the failure.
 
 Completion criteria:
 
-- Chat, Responses, and Anthropic successful streams enforce a configurable 1 MiB per-event default
-  against raw field bytes before UTF-8 decoding.
-- Oversized events raise `AiStreamEventTooLargeException`, close the response body, and expose no
-  generated text, tool arguments, or provider event data.
-- Multiple individually valid events can exceed the limit in aggregate without failure.
-- Default and named Spring Boot clients configure limits independently, and focused plus both full
-  reactor verification paths pass without version or Release work.
+- Chat, Responses, and Embeddings enforce a configurable 16 MiB serialized request default using
+  the same final provider body that transport would encode.
+- Oversized requests raise `AiRequestTooLargeException` before transport and expose no request body
+  or application content.
+- UTF-8 counting does not allocate the rejected transport byte array, including for multibyte and
+  surrogate input.
+- Default and named Spring Boot clients configure limits independently; focused offline tests and
+  both full reactor compile, package, and Javadoc paths pass without version or Release work.
 
 ## M2 Audit Result
 
@@ -46,6 +47,10 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-08: Added a configurable 16 MiB ceiling for serialized Chat, Responses, and Embeddings
+  request bodies. Exact UTF-8 counting happens before transport publication; typed metadata-only
+  overflow produces no HTTP attempt, retry, or payload diagnostic, and default and named Spring
+  clients configure the boundary independently.
 - 2026-08-07: Added a configurable 1 MiB default ceiling for each successful Chat, Responses, or
   Anthropic SSE event. Raw field bytes are bounded before string allocation, the count resets between
   events, and typed content-safe overflow follows existing response cleanup and failure telemetry.
@@ -174,6 +179,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   a returned stream without closing it can still retain its HTTP body and concurrency slot.
 - The stream-event limit protects allocation per SSE event, not cumulative output volume; applications
   expecting unusually large single tool-argument events may need to raise the per-client default.
+- The request limit runs after provider JSON serialization, so it prevents an additional transport
+  copy and upload but cannot bound application-owned input objects or the adapter's initial string.
 - Logical-call telemetry is terminal rather than a live gauge; an abandoned unclosed stream cannot
   emit its completion or expose a current queue-depth snapshot.
 - Bounded admission is local to one client and does not replace application-wide request limits,
@@ -203,6 +210,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
+3. Evaluate a bounded retry budget to prevent concurrent transient failures from amplifying provider
+   pressure even when each individual call has a finite retry count.
 
 ## Long-Term Goal Review
 

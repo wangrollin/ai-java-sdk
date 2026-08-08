@@ -270,6 +270,26 @@ Outcome:
 - Core and Spring Boot default and named clients configure independent `max-stream-event-bytes`
   values without changing coordinates, tags, versions, or Releases.
 
+## M12 - Bounded Request Bodies
+
+Status: completed (2026-08-08)
+
+Intent:
+
+- Prevent unexpectedly large serialized prompts, embedding batches, image data, or tool definitions
+  from being copied into the HTTP publisher and uploaded without a client-side boundary.
+- Apply one provider-neutral limit to every API without exposing request content in failures or
+  normal lifecycle telemetry.
+
+Outcome:
+
+- Chat, Responses, and Embeddings enforce a configurable 16 MiB default against the exact serialized
+  UTF-8 request body before transport publication or an HTTP attempt.
+- `AiRequestTooLargeException` exposes only configured and observed byte counts; adapter JSON remains
+  local and payload diagnostics receive no rejected request.
+- Core and Spring Boot default and named clients configure independent `max-request-bytes` values
+  without changing coordinates, tags, versions, or Releases.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

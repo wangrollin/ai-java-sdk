@@ -602,3 +602,25 @@ Implications:
   failure handling closes the body, releases concurrency capacity, and emits metadata-safe events.
 - Core and Spring Boot default and named clients can tune the ceiling independently. This work
   changes no coordinate, tag, version, or Release.
+
+## 2026-08-08 - Bound Serialized Requests Before Transport Publication
+
+Decision: Apply a configurable 16 MiB default ceiling to the final provider JSON for Chat,
+Responses, and Embeddings. Count UTF-8 without allocating transport bytes, and reject locally before
+an HTTP attempt rather than adding request content to diagnostics.
+
+Context:
+
+- Application input can include large embedding batches, data URLs, prompts, schemas, and tool
+  definitions; a configuration mistake can otherwise create another full transport copy and upload.
+- Provider adapters intentionally own serialization, so their completed body is the only common
+  place to enforce an exact provider-neutral wire-size boundary.
+
+Implications:
+
+- `AiRequestTooLargeException` exposes only configured and observed byte counts. Rejected requests
+  emit one ordinary logical-call failure but no attempt, retry, or payload event.
+- The boundary does not claim to limit application-owned objects or the adapter's initial JSON string;
+  it prevents the subsequent transport allocation and provider upload.
+- Core and Spring Boot default and named clients tune the limit independently. This work changes no
+  coordinate, tag, version, or Release.

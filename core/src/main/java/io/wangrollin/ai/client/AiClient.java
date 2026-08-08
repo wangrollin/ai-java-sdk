@@ -18,6 +18,7 @@ import io.wangrollin.ai.internal.control.AiConcurrencyLimiter;
 import io.wangrollin.ai.internal.control.AiControlledInputStream;
 import io.wangrollin.ai.internal.control.AiLogicalCall;
 import io.wangrollin.ai.internal.http.AiHttpExecutor;
+import io.wangrollin.ai.internal.http.AiHttpRequestFactory;
 import io.wangrollin.ai.internal.http.AiHttpRequestSpec;
 import io.wangrollin.ai.internal.http.AiHttpResult;
 import io.wangrollin.ai.internal.http.AiResponseBodyHandlers;
@@ -60,6 +61,11 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30);
 
     /**
+     * Default maximum serialized UTF-8 request body size.
+     */
+    public static final int DEFAULT_MAX_REQUEST_BYTES = 16 * 1024 * 1024;
+
+    /**
      * Default maximum body size for responses buffered for JSON parsing.
      */
     public static final int DEFAULT_MAX_BUFFERED_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -69,15 +75,11 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
      */
     public static final int DEFAULT_MAX_STREAM_EVENT_BYTES = SseEventReader.DEFAULT_MAX_EVENT_BYTES;
 
-    private static final String API_KEY_HEADER_PLACEHOLDER = "{apiKey}";
-
-    private final String apiKey;
-    private final URI baseUri;
     private final String defaultModel;
     private final String defaultEmbeddingModel;
-    private final Duration timeout;
     private final AiProviderAdapter providerAdapter;
     private final AiHttpExecutor httpExecutor;
+    private final AiHttpRequestFactory requestFactory;
     private final AiConcurrencyLimiter concurrencyLimiter;
     private final AiEventListener eventListener;
     private final int maxStreamEventBytes;
@@ -85,16 +87,22 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     private final HttpResponse.BodyHandler<InputStream> streamingResponseHandler;
 
     private AiClient(Builder builder) {
-        this.apiKey = AiClientConfiguration.requireText(builder.apiKey, "apiKey");
+        String apiKey = AiClientConfiguration.requireText(builder.apiKey, "apiKey");
         AiProviderPreset providerPreset = builder.providerPreset == null ? AiProviderPreset.OPENAI : builder.providerPreset;
-        this.baseUri = AiClientConfiguration.normalizeBaseUri(builder.baseUrl);
+        URI baseUri = AiClientConfiguration.normalizeBaseUri(builder.baseUrl);
         this.defaultModel = AiClientConfiguration.requireText(builder.defaultModel, "defaultModel");
         this.defaultEmbeddingModel = builder.defaultEmbeddingModel == null
                 ? this.defaultModel
                 : AiClientConfiguration.requireText(builder.defaultEmbeddingModel, "defaultEmbeddingModel");
-        this.timeout = builder.timeout == null ? DEFAULT_TIMEOUT : builder.timeout;
-        if (this.timeout.isZero() || this.timeout.isNegative()) {
+        Duration timeout = builder.timeout == null ? DEFAULT_TIMEOUT : builder.timeout;
+        if (timeout.isZero() || timeout.isNegative()) {
             throw new IllegalArgumentException("timeout must be positive");
+        }
+        int maxRequestBytes = builder.maxRequestBytes == null
+                ? DEFAULT_MAX_REQUEST_BYTES
+                : builder.maxRequestBytes;
+        if (maxRequestBytes < 1) {
+            throw new IllegalArgumentException("maxRequestBytes must be positive");
         }
         int maxBufferedResponseBytes = builder.maxBufferedResponseBytes == null
                 ? DEFAULT_MAX_BUFFERED_RESPONSE_BYTES
@@ -110,6 +118,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         }
         this.bufferedResponseHandler = AiResponseBodyHandlers.limitedString(maxBufferedResponseBytes);
         this.streamingResponseHandler = AiResponseBodyHandlers.streaming(maxBufferedResponseBytes);
+        this.requestFactory = new AiHttpRequestFactory(apiKey, baseUri, timeout, maxRequestBytes);
         this.providerAdapter = AiClientConfiguration.providerAdapter(
                 builder.provider == null ? providerPreset.provider() : builder.provider);
         this.concurrencyLimiter = AiConcurrencyLimiter.configured(builder.maxConcurrentCalls, builder.maxQueuedCalls);
@@ -122,7 +131,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                 ? AiRedactionPolicy.defaultPolicy()
                 : builder.redactionPolicy;
         HttpClient httpClient = builder.httpClient == null
-                ? HttpClient.newBuilder().connectTimeout(this.timeout).build()
+                ? HttpClient.newBuilder().connectTimeout(timeout).build()
                 : builder.httpClient;
         this.httpExecutor = new AiHttpExecutor(
                 httpClient,
@@ -157,11 +166,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                 AiConcurrencyLimiter.Permit ignored = call.acquire(concurrencyLimiter)) {
             control.throwIfStopped("Embedding request");
             ProviderRequestSpec providerRequest = providerAdapter.embeddingRequest(request, defaultEmbeddingModel);
-            HttpRequest httpRequest = providerHttpRequestBuilder(providerRequest)
-                    .timeout(timeout)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()))
-                    .build();
+            HttpRequest httpRequest = requestFactory.create(providerRequest);
 
             AiHttpResult<String> result = httpExecutor.send(new AiHttpRequestSpec(
                     httpRequest,
@@ -231,11 +236,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                 AiConcurrencyLimiter.Permit ignored = call.acquire(concurrencyLimiter)) {
             control.throwIfStopped("Chat request");
             ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, false);
-            HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
-                    .timeout(timeout)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
-            HttpRequest httpRequest = httpRequestBuilder.build();
+            HttpRequest httpRequest = requestFactory.create(providerRequest);
 
             AiHttpResult<String> result = httpExecutor.send(new AiHttpRequestSpec(
                     httpRequest,
@@ -325,12 +326,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
             permit = call.acquire(concurrencyLimiter);
             control.throwIfStopped("Streaming chat request");
             ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, true);
-            HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
-                    .timeout(timeout)
-                    .header("Content-Type", "application/json")
-                    .header("Accept", "text/event-stream")
-                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
-            HttpRequest httpRequest = httpRequestBuilder.build();
+            HttpRequest httpRequest = requestFactory.create(providerRequest);
 
             AiHttpResult<InputStream> result = httpExecutor.send(new AiHttpRequestSpec(
                     httpRequest,
@@ -439,11 +435,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                 AiConcurrencyLimiter.Permit ignored = call.acquire(concurrencyLimiter)) {
             control.throwIfStopped("Response request");
             ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, false);
-            HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
-                    .timeout(timeout)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
-            HttpRequest httpRequest = httpRequestBuilder.build();
+            HttpRequest httpRequest = requestFactory.create(providerRequest);
 
             AiHttpResult<String> result = httpExecutor.send(new AiHttpRequestSpec(
                     httpRequest,
@@ -534,12 +526,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
             permit = call.acquire(concurrencyLimiter);
             control.throwIfStopped("Streaming response request");
             ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, true);
-            HttpRequest.Builder httpRequestBuilder = providerHttpRequestBuilder(providerRequest)
-                    .timeout(timeout)
-                    .header("Content-Type", "application/json")
-                    .header("Accept", "text/event-stream")
-                    .POST(HttpRequest.BodyPublishers.ofString(providerRequest.body()));
-            HttpRequest httpRequest = httpRequestBuilder.build();
+            HttpRequest httpRequest = requestFactory.create(providerRequest);
 
             AiHttpResult<InputStream> result = httpExecutor.send(new AiHttpRequestSpec(
                     httpRequest,
@@ -736,17 +723,6 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         }
     }
 
-    private URI providerUri(ProviderRequestSpec providerRequest) {
-        return baseUri.resolve(providerRequest.relativePath());
-    }
-
-    private HttpRequest.Builder providerHttpRequestBuilder(ProviderRequestSpec providerRequest) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(providerUri(providerRequest));
-        providerRequest.headers().forEach((name, value) ->
-                builder.header(name, value.replace(API_KEY_HEADER_PLACEHOLDER, apiKey)));
-        return builder;
-    }
-
     private String eventModel(String requestModel, String responseModel) {
         return responseModel == null ? requestModel : responseModel;
     }
@@ -767,6 +743,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         private HttpClient httpClient;
         private AiProvider provider;
         private AiProviderPreset providerPreset;
+        private Integer maxRequestBytes;
         private Integer maxBufferedResponseBytes;
         private Integer maxStreamEventBytes;
         private Integer maxConcurrentCalls;
@@ -873,6 +850,18 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
          */
         public Builder retryPolicy(RetryPolicy retryPolicy) {
             this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy must not be null");
+            return this;
+        }
+
+        /**
+         * Limits the serialized UTF-8 JSON body before it is copied into a
+         * transport publisher or sent to the provider.
+         *
+         * @param maxRequestBytes positive byte limit
+         * @return this builder
+         */
+        public Builder maxRequestBytes(int maxRequestBytes) {
+            this.maxRequestBytes = maxRequestBytes;
             return this;
         }
 

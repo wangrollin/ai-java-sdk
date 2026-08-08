@@ -7,6 +7,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- A 16 MiB default ceiling for serialized Chat, Responses, and Embeddings request bodies, enforced
+  before transport publication with a content-safe `AiRequestTooLargeException`.
 - A configurable 1 MiB default ceiling for each successful Chat or Responses SSE event, enforced
   before unbounded line allocation with a content-safe `AiStreamEventTooLargeException`.
 - A 16 MiB default ceiling for JSON and provider-error response bodies buffered by Chat, Responses,
