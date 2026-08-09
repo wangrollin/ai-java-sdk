@@ -65,6 +65,7 @@ The SDK now includes the first production-oriented layers around that foundation
 - [x] Per-call stream idle timeouts for stalled Chat and Responses body reads.
 - [x] Optional per-client active and waiting-call limits with cancellation-aware backpressure and
   fail-fast overload rejection.
+- [x] Optional success-refilled retry budgets that bound amplification across concurrent calls.
 - [x] Bounded serialized request bodies with an adjustable 16 MiB default and typed local failure.
 - [x] Bounded buffered response bodies with an adjustable 16 MiB default and typed overflow failure.
 - [x] Compilable examples for chat, streaming, responses, tool calling, diagnostics, metrics, and tests.
@@ -550,6 +551,7 @@ AiClient client = AiClient.builder()
         .respectRetryAfter(true)
         .maxRetryAfter(Duration.ofSeconds(60))
         .jitterFactor(0.25)
+        .retryBudgetCapacity(32)
         .build())
     .build();
 ```
@@ -561,6 +563,14 @@ When enabled, retryable responses honor a standard `Retry-After` header up to th
 delay deterministic and `1.0` enables full jitter); provider-directed delays are not jittered.
 Retry scheduling is exposed through the safe `AiEventListener` lifecycle without including raw
 headers or response bodies.
+
+`retryBudgetCapacity` optionally bounds retries across every Chat, Responses, and Embeddings call
+that shares the client. Each scheduled retry consumes one token; every 2xx response restores one
+token up to the configured capacity. When no token remains, the SDK returns the retryable response
+or throws the current transport failure without scheduling another attempt. Omit the setting to
+preserve the existing unlimited budget, or set it to zero to suppress all retries while retaining
+the rest of the policy configuration. The budget is local and in-memory; it complements, rather
+than replaces, provider quotas and application-level admission control.
 
 ## Call Cancellation and Stream Timeouts
 
@@ -888,6 +898,7 @@ ai.sdk.retry.max-delay=2s
 ai.sdk.retry.respect-retry-after=true
 ai.sdk.retry.max-retry-after=60s
 ai.sdk.retry.jitter-factor=0.0
+ai.sdk.retry.budget-capacity=32
 ai.sdk.retry.status-codes=429,500,502,503,504
 ```
 
@@ -913,6 +924,8 @@ class AssistantService {
 If the application defines `AiEventListener`, `AiPayloadDiagnosticsListener`, `AiRedactionPolicy`,
 or `java.net.http.HttpClient` beans, the starter passes them into the SDK builder. Retry remains
 disabled unless `ai.sdk.retry.enabled=true` is set, matching the core SDK default behavior. Omit
+`ai.sdk.retry.budget-capacity` to preserve the unlimited retry budget; when configured, it must be
+non-negative and is owned independently by the default client. Omit
 `ai.sdk.max-concurrent-calls` to preserve unbounded concurrency. `ai.sdk.max-queued-calls` requires
 an active-call limit; omit it for unlimited waiting or set it to zero for fail-fast admission.
 `ai.sdk.max-request-bytes` defaults independently to 16 MiB and must remain positive.
@@ -947,7 +960,11 @@ ai.sdk.clients.embeddings.max-concurrent-calls=8
 ai.sdk.clients.embeddings.max-queued-calls=16
 ai.sdk.clients.embeddings.retry.enabled=true
 ai.sdk.clients.embeddings.retry.max-attempts=3
+ai.sdk.clients.embeddings.retry.budget-capacity=8
 ```
+
+Each named client owns its own retry budget; tokens and successful-response replenishment never
+cross client boundaries.
 
 The starter exposes an immutable `AiClientRegistry`. The existing client is registered as
 `default`; additional names use lowercase kebab-case and are selected explicitly at an

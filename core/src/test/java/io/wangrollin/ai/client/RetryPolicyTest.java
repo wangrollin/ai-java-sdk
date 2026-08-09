@@ -31,6 +31,10 @@ class RetryPolicyTest {
         IllegalArgumentException jitterFactor = assertThrows(IllegalArgumentException.class, () -> RetryPolicy.builder()
                 .jitterFactor(1.1)
                 .build());
+        IllegalArgumentException retryBudgetCapacity = assertThrows(IllegalArgumentException.class, () ->
+                RetryPolicy.builder()
+                        .retryBudgetCapacity(-1)
+                        .build());
 
         assertEquals("maxAttempts must be positive", maxAttempts.getMessage());
         assertEquals("initialDelay must not be negative", initialDelay.getMessage());
@@ -38,6 +42,7 @@ class RetryPolicyTest {
         assertEquals("initialDelay must not be greater than maxDelay", delayOrder.getMessage());
         assertEquals("maxRetryAfter must not be negative", maxRetryAfter.getMessage());
         assertEquals("jitterFactor must be between 0.0 and 1.0", jitterFactor.getMessage());
+        assertEquals("retryBudgetCapacity must not be negative", retryBudgetCapacity.getMessage());
     }
 
     @Test
@@ -61,15 +66,18 @@ class RetryPolicyTest {
         assertTrue(defaults.respectRetryAfter());
         assertEquals(Duration.ofSeconds(60), defaults.maxRetryAfter());
         assertEquals(0.0, defaults.jitterFactor());
+        assertTrue(defaults.retryBudgetCapacity().isEmpty());
 
         RetryPolicy custom = RetryPolicy.builder()
                 .respectRetryAfter(false)
                 .maxRetryAfter(Duration.ofSeconds(12))
                 .jitterFactor(0.5)
+                .retryBudgetCapacity(8)
                 .build();
 
         assertFalse(custom.respectRetryAfter());
         assertEquals(Duration.ofSeconds(12), custom.maxRetryAfter());
         assertEquals(0.5, custom.jitterFactor());
+        assertEquals(8, custom.retryBudgetCapacity().orElseThrow());
     }
 }

@@ -624,3 +624,28 @@ Implications:
   it prevents the subsequent transport allocation and provider upload.
 - Core and Spring Boot default and named clients tune the limit independently. This work changes no
   coordinate, tag, version, or Release.
+
+## 2026-08-09 - Bound Cross-Call Retries with Success-Refilled Tokens
+
+Decision: Add an optional atomic retry-token budget to each client executor. Consume one token when
+a retry is scheduled and restore one after each 2xx response, capped at the configured capacity.
+
+Context:
+
+- A finite attempt count bounds one logical call but still allows many simultaneous transient
+  failures to multiply provider traffic at the same time.
+- A second retry queue would add waiting threads, interact with call deadlines, and postpone pressure
+  instead of bounding it; a time-based refill task would add lifecycle and scheduler ownership.
+- The immutable `RetryPolicy` can be reused across clients, so mutable tokens cannot safely live in
+  the policy object itself.
+
+Implications:
+
+- Omitted capacity preserves existing retry behavior, zero suppresses all retries, and a positive
+  capacity is shared by Chat, Responses, and Embeddings calls using one `AiClient`.
+- Budget exhaustion returns the current bounded provider response or throws the current transport
+  failure. It emits no retry-scheduled event, performs no backoff, and makes no extra HTTP attempt.
+- A successful response restores gradual retry capacity; isolated failure-then-success calls remain
+  budget-neutral, while sustained outages exhaust tokens and stop amplification.
+- Retry reservations abandoned before another attempt begins are returned. Spring default and named
+  clients own separate budgets, and no coordinate, version, tag, or Release changes.

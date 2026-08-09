@@ -15,27 +15,26 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M12 - Bounded Request Bodies
+Name: M13 - Bounded Retry Budgets
 
-Status: completed (2026-08-08)
+Status: completed (2026-08-09)
 
 Goal:
 
-- Bound the serialized UTF-8 body shared by Chat, Responses, and Embeddings before HTTP publication.
-- Reject oversized local input without an HTTP attempt, retry, or opt-in payload diagnostic.
-- Expose exact byte counts while keeping prompts, image data, tool arguments, and provider JSON out
-  of the failure.
+- Bound aggregate retry amplification across concurrent calls sharing one client.
+- Recover retry capacity after successful provider responses without adding a background refill task.
+- Preserve the original provider response or transport failure when no retry token is available.
 
 Completion criteria:
 
-- Chat, Responses, and Embeddings enforce a configurable 16 MiB serialized request default using
-  the same final provider body that transport would encode.
-- Oversized requests raise `AiRequestTooLargeException` before transport and expose no request body
-  or application content.
-- UTF-8 counting does not allocate the rejected transport byte array, including for multibyte and
-  surrogate input.
-- Default and named Spring Boot clients configure limits independently; focused offline tests and
-  both full reactor compile, package, and Javadoc paths pass without version or Release work.
+- Retry policies accept an optional non-negative token capacity; omission stays unlimited and zero
+  suppresses every retry without disabling the first attempt.
+- Status and transport retries consume the same atomic per-client budget, and concurrent failures
+  cannot overdraw it.
+- Every 2xx response restores one token up to capacity; a suppressed retry creates no delay, retry
+  event, discarded response body, or extra provider request.
+- Default and named Spring Boot clients own independent budgets, with focused deterministic tests
+  and normal compile, package, and Javadoc verification and no version or Release work.
 
 ## M2 Audit Result
 
@@ -47,6 +46,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-09: Added optional success-refilled retry-token budgets shared by Chat, Responses, and
+  Embeddings calls on one client. Exhaustion preserves the current provider or transport failure
+  without another attempt, while default and named Spring clients own independent capacity.
 - 2026-08-08: Added a configurable 16 MiB ceiling for serialized Chat, Responses, and Embeddings
   request bodies. Exact UTF-8 counting happens before transport publication; typed metadata-only
   overflow produces no HTTP attempt, retry, or payload diagnostic, and default and named Spring
@@ -185,6 +187,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   emit its completion or expose a current queue-depth snapshot.
 - Bounded admission is local to one client and does not replace application-wide request limits,
   provider quotas, or an explicit retry/backpressure policy for rejected work.
+- Retry budgets are process-local and do not limit first attempts; deployments still need appropriate
+  active-call limits and provider-side quotas, especially across multiple application instances.
 - Documentation can drift from implementation unless examples and verification commands remain part of normal Maven checks.
 - JUnit snippets in the testing guide are documentation rather than compiled test sources; the
   framework-neutral example and focused `FakeAiClientTest` coverage must remain aligned with them.
@@ -210,8 +214,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
-3. Evaluate a bounded retry budget to prevent concurrent transient failures from amplifying provider
-   pressure even when each individual call has a finite retry count.
+3. Evaluate metadata-safe visibility for retry-budget exhaustion before expanding the lifecycle
+   event contract or adding live retry-budget gauges.
 
 ## Long-Term Goal Review
 

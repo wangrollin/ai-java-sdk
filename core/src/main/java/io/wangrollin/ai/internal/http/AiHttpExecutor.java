@@ -49,6 +49,7 @@ import java.util.function.DoubleSupplier;
 public final class AiHttpExecutor {
     private final HttpClient httpClient;
     private final RetryPolicy retryPolicy;
+    private final AiRetryBudget retryBudget;
     private final AiEventListener eventListener;
     private final AiPayloadDiagnosticsListener payloadDiagnosticsListener;
     private final AiRedactionPolicy redactionPolicy;
@@ -88,6 +89,9 @@ public final class AiHttpExecutor {
             RetrySleeper sleeper) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null");
         this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy must not be null");
+        // Runtime budget state belongs to this executor so clients that reuse
+        // one immutable RetryPolicy do not accidentally share pressure limits.
+        this.retryBudget = AiRetryBudget.from(retryPolicy);
         this.eventListener = Objects.requireNonNull(eventListener, "eventListener must not be null");
         this.payloadDiagnosticsListener = Objects.requireNonNull(
                 payloadDiagnosticsListener,
@@ -135,30 +139,49 @@ public final class AiHttpExecutor {
                 HttpResponse<T> response = sendAttempt(spec, bodyHandler, control, requestDescription);
                 Duration duration = elapsedSince(startNanos);
                 if (!shouldRetryResponse(response.statusCode(), attempt)) {
+                    restoreRetryBudgetAfterSuccess(response.statusCode());
                     return new AiHttpResult<>(response, attempt, duration);
                 }
-                emitRetriedPayloadFailure(
-                        spec.operation(),
-                        spec.model(),
-                        spec.path(),
-                        spec.stream(),
-                        response.statusCode(),
-                        response.body(),
-                        control,
-                        requestDescription);
-                emitFailure(
-                        spec.operation(),
-                        spec.model(),
-                        spec.path(),
-                        spec.stream(),
-                        attempt,
-                        response.statusCode(),
-                        duration,
-                        retryableStatusException(capitalize(spec.requestDescription()), response.statusCode()));
-                closeRetriedBody(response.body());
-                RetrySchedule schedule = retrySchedule(response.headers(), attempt + 1);
-                emitRetryScheduled(spec, attempt, response.statusCode(), schedule);
-                sleepBeforeRetry(schedule.delay(), requestDescription, control);
+                if (!retryBudget.tryConsume()) {
+                    // Preserve the provider response as the terminal result.
+                    // The adapter can still parse its bounded error payload,
+                    // while no retry event, delay, or extra request is created.
+                    restoreRetryBudgetAfterSuccess(response.statusCode());
+                    return new AiHttpResult<>(response, attempt, duration);
+                }
+                boolean retryReady = false;
+                try {
+                    emitRetriedPayloadFailure(
+                            spec.operation(),
+                            spec.model(),
+                            spec.path(),
+                            spec.stream(),
+                            response.statusCode(),
+                            response.body(),
+                            control,
+                            requestDescription);
+                    emitFailure(
+                            spec.operation(),
+                            spec.model(),
+                            spec.path(),
+                            spec.stream(),
+                            attempt,
+                            response.statusCode(),
+                            duration,
+                            retryableStatusException(capitalize(spec.requestDescription()), response.statusCode()));
+                    closeRetriedBody(response.body());
+                    RetrySchedule schedule = retrySchedule(response.headers(), attempt + 1);
+                    emitRetryScheduled(spec, attempt, response.statusCode(), schedule);
+                    sleepBeforeRetry(schedule.delay(), requestDescription, control);
+                    retryReady = true;
+                } finally {
+                    if (!retryReady) {
+                        // A cancellation, deadline, listener failure, or body
+                        // cleanup error created no retry pressure, so return
+                        // the reservation for another logical call.
+                        retryBudget.restore();
+                    }
+                }
             } catch (AiCallCancelledException | AiDeadlineExceededException e) {
                 Duration duration = elapsedSince(startNanos);
                 emitFailure(spec.operation(), spec.model(), spec.path(), spec.stream(), attempt, null, duration, e);
@@ -175,13 +198,15 @@ public final class AiHttpExecutor {
                 Duration duration = elapsedSince(startNanos);
                 AiException exception = new AiException("Failed to send " + spec.requestDescription(), e);
                 emitFailure(spec.operation(), spec.model(), spec.path(), spec.stream(), attempt, null, duration, exception);
-                if (attempt == retryPolicy.maxAttempts()) {
+                if (attempt == retryPolicy.maxAttempts() || !retryBudget.tryConsume()) {
                     throw exception;
                 }
-                RetrySchedule schedule = localRetrySchedule(attempt + 1);
-                emitRetryScheduled(spec, attempt, null, schedule);
+                boolean retryReady = false;
                 try {
+                    RetrySchedule schedule = localRetrySchedule(attempt + 1);
+                    emitRetryScheduled(spec, attempt, null, schedule);
                     sleepBeforeRetry(schedule.delay(), requestDescription, control);
+                    retryReady = true;
                 } catch (AiCallCancelledException | AiDeadlineExceededException stopped) {
                     emitFailure(
                             spec.operation(),
@@ -193,6 +218,10 @@ public final class AiHttpExecutor {
                             elapsedSince(startNanos),
                             stopped);
                     throw stopped;
+                } finally {
+                    if (!retryReady) {
+                        retryBudget.restore();
+                    }
                 }
             } catch (InterruptedException e) {
                 Duration duration = elapsedSince(startNanos);
@@ -407,6 +436,12 @@ public final class AiHttpExecutor {
 
     private boolean shouldRetryResponse(int statusCode, int attempt) {
         return attempt < retryPolicy.maxAttempts() && retryPolicy.shouldRetryStatus(statusCode);
+    }
+
+    private void restoreRetryBudgetAfterSuccess(int statusCode) {
+        if (statusCode >= 200 && statusCode < 300) {
+            retryBudget.restore();
+        }
     }
 
     private RetrySchedule retrySchedule(HttpHeaders headers, int nextAttempt) {

@@ -290,6 +290,28 @@ Outcome:
 - Core and Spring Boot default and named clients configure independent `max-request-bytes` values
   without changing coordinates, tags, versions, or Releases.
 
+## M13 - Bounded Retry Budgets
+
+Status: completed (2026-08-09)
+
+Intent:
+
+- Prevent many concurrent transient failures from multiplying provider pressure up to each call's
+  independent attempt limit.
+- Keep the original provider or transport failure as the caller-visible result when local retry
+  capacity is unavailable, without adding another queue or timer.
+
+Outcome:
+
+- `RetryPolicy.Builder.retryBudgetCapacity(...)` optionally creates a per-client token budget;
+  omission preserves the existing unlimited behavior and zero suppresses all retries.
+- Each scheduled status or transport retry consumes one token, while every 2xx response restores one
+  token up to capacity so isolated transient failures do not permanently disable retry recovery.
+- Concurrent calls share one atomic budget, abandoned retry scheduling returns its reservation, and
+  exhaustion creates no retry event, delay, discarded response body, or extra HTTP attempt.
+- Spring Boot default and named clients configure and own independent `retry.budget-capacity` values
+  without changing coordinates, tags, versions, or Releases.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

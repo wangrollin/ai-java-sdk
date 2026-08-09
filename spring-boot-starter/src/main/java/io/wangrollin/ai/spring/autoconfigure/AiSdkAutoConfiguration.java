@@ -179,6 +179,10 @@ public class AiSdkAutoConfiguration {
         if (statusCodes != null) {
             builder.retryableStatusCodes(statusCodes);
         }
+        Integer retryBudgetCapacity = retry.getBudgetCapacity();
+        if (retryBudgetCapacity != null) {
+            builder.retryBudgetCapacity(retryBudgetCapacity);
+        }
         return builder.build();
     }
 }

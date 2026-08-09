@@ -477,6 +477,9 @@ public class AiSdkProperties {
         /** Proportional local-backoff jitter between zero and one. */
         private double jitterFactor;
 
+        /** Optional per-client retry-token capacity; omission remains unbounded. */
+        private Integer budgetCapacity;
+
         /**
          * HTTP statuses that should be retried before the attempt limit.
          */
@@ -536,6 +539,14 @@ public class AiSdkProperties {
 
         public void setJitterFactor(double jitterFactor) {
             this.jitterFactor = jitterFactor;
+        }
+
+        public Integer getBudgetCapacity() {
+            return budgetCapacity;
+        }
+
+        public void setBudgetCapacity(Integer budgetCapacity) {
+            this.budgetCapacity = budgetCapacity;
         }
 
         public Set<Integer> getStatusCodes() {

@@ -87,6 +87,72 @@ class AiHttpExecutorTest {
     }
 
     @Test
+    void boundedRetryBudgetStopsFailureAmplificationAndRecoversOnSuccess() {
+        RecordingAiEventListener events = new RecordingAiEventListener();
+        SequencedHttpClient httpClient = new SequencedHttpClient(
+                new SimpleResponse<>(503, "{}"),
+                new SimpleResponse<>(503, "{}"),
+                new SimpleResponse<>(503, "{}"),
+                new SimpleResponse<>(200, "{}"),
+                new SimpleResponse<>(503, "{}"),
+                new SimpleResponse<>(200, "{}"),
+                new SimpleResponse<>(503, "{}"),
+                new SimpleResponse<>(200, "{}"));
+        AiHttpExecutor executor = executor(
+                httpClient,
+                events,
+                new RecordingPayloadDiagnosticsListener(),
+                RetryPolicy.builder()
+                        .maxAttempts(3)
+                        .initialDelay(Duration.ZERO)
+                        .maxDelay(Duration.ZERO)
+                        .retryBudgetCapacity(1)
+                        .build());
+
+        AiHttpResult<String> exhaustedDuringCall = executor.send(spec(), HttpResponse.BodyHandlers.ofString());
+        AiHttpResult<String> exhaustedNextCall = executor.send(spec(), HttpResponse.BodyHandlers.ofString());
+        AiHttpResult<String> recovery = executor.send(spec(), HttpResponse.BodyHandlers.ofString());
+        AiHttpResult<String> transientAfterRecovery = executor.send(spec(), HttpResponse.BodyHandlers.ofString());
+        AiHttpResult<String> transientAfterRetrySuccess = executor.send(spec(), HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(503, exhaustedDuringCall.response().statusCode());
+        assertEquals(2, exhaustedDuringCall.attempt());
+        assertEquals(503, exhaustedNextCall.response().statusCode());
+        assertEquals(1, exhaustedNextCall.attempt());
+        assertEquals(200, recovery.response().statusCode());
+        assertEquals(1, recovery.attempt());
+        assertEquals(200, transientAfterRecovery.response().statusCode());
+        assertEquals(2, transientAfterRecovery.attempt());
+        assertEquals(200, transientAfterRetrySuccess.response().statusCode());
+        assertEquals(2, transientAfterRetrySuccess.attempt());
+        assertEquals(8, httpClient.attempts());
+        assertEquals(3, events.retries.size());
+    }
+
+    @Test
+    void retryBudgetAlsoBoundsRepeatedTransportFailures() {
+        RecordingAiEventListener events = new RecordingAiEventListener();
+        FailingHttpClient httpClient = new FailingHttpClient(new IOException("socket unavailable"));
+        AiHttpExecutor executor = executor(
+                httpClient,
+                events,
+                new RecordingPayloadDiagnosticsListener(),
+                RetryPolicy.builder()
+                        .maxAttempts(4)
+                        .initialDelay(Duration.ZERO)
+                        .maxDelay(Duration.ZERO)
+                        .retryBudgetCapacity(1)
+                        .build());
+
+        assertThrows(AiException.class, () ->
+                executor.send(spec(), HttpResponse.BodyHandlers.ofString()));
+
+        assertEquals(2, httpClient.attempts());
+        assertEquals(2, events.failed.size());
+        assertEquals(1, events.retries.size());
+    }
+
+    @Test
     void closesRetryInputStreamBodies() {
         CloseTrackingInputStream retryBody = new CloseTrackingInputStream("{\"error\":{\"message\":\"retry\"}}");
         AiHttpExecutor executor = executor(
@@ -605,6 +671,7 @@ class AiHttpExecutorTest {
 
     private static final class FailingHttpClient extends BaseHttpClient {
         private final IOException failure;
+        private int attempts;
 
         private FailingHttpClient(IOException failure) {
             this.failure = failure;
@@ -620,7 +687,12 @@ class AiHttpExecutorTest {
         public <T> CompletableFuture<HttpResponse<T>> sendAsync(
                 HttpRequest request,
                 HttpResponse.BodyHandler<T> responseBodyHandler) {
+            attempts++;
             return CompletableFuture.failedFuture(failure);
+        }
+
+        private int attempts() {
+            return attempts;
         }
     }
 

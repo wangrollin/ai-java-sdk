@@ -1,10 +1,11 @@
 package io.wangrollin.ai.client;
 
 import java.time.Duration;
+import java.util.OptionalInt;
 import java.util.Set;
 
 /**
- * Retry settings for transient chat request failures.
+ * Retry settings for transient SDK request failures.
  */
 public final class RetryPolicy {
     private static final Set<Integer> DEFAULT_RETRYABLE_STATUS_CODES = Set.of(429, 500, 502, 503, 504);
@@ -17,6 +18,7 @@ public final class RetryPolicy {
     private final boolean respectRetryAfter;
     private final Duration maxRetryAfter;
     private final double jitterFactor;
+    private final Integer retryBudgetCapacity;
 
     private RetryPolicy(Builder builder) {
         this.maxAttempts = builder.maxAttempts;
@@ -26,6 +28,7 @@ public final class RetryPolicy {
         this.respectRetryAfter = builder.respectRetryAfter;
         this.maxRetryAfter = builder.maxRetryAfter;
         this.jitterFactor = builder.jitterFactor;
+        this.retryBudgetCapacity = builder.retryBudgetCapacity;
 
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("maxAttempts must be positive");
@@ -38,6 +41,9 @@ public final class RetryPolicy {
         requireNonNegative(maxRetryAfter, "maxRetryAfter");
         if (!Double.isFinite(jitterFactor) || jitterFactor < 0.0 || jitterFactor > 1.0) {
             throw new IllegalArgumentException("jitterFactor must be between 0.0 and 1.0");
+        }
+        if (retryBudgetCapacity != null && retryBudgetCapacity < 0) {
+            throw new IllegalArgumentException("retryBudgetCapacity must not be negative");
         }
     }
 
@@ -140,6 +146,21 @@ public final class RetryPolicy {
     }
 
     /**
+     * Returns the optional shared retry-token capacity for one client.
+     *
+     * <p>Each scheduled retry consumes one token, while a successful HTTP
+     * response restores one token up to this capacity. An empty value keeps
+     * retries governed only by {@link #maxAttempts()} for compatibility.
+     *
+     * @return configured token capacity, or empty for an unbounded budget
+     */
+    public OptionalInt retryBudgetCapacity() {
+        return retryBudgetCapacity == null
+                ? OptionalInt.empty()
+                : OptionalInt.of(retryBudgetCapacity);
+    }
+
+    /**
      * Checks whether a response status is retryable.
      *
      * @param statusCode HTTP response status
@@ -187,6 +208,7 @@ public final class RetryPolicy {
         private boolean respectRetryAfter = true;
         private Duration maxRetryAfter = DEFAULT_MAX_RETRY_AFTER;
         private double jitterFactor;
+        private Integer retryBudgetCapacity;
 
         private Builder() {
         }
@@ -273,6 +295,20 @@ public final class RetryPolicy {
          */
         public Builder jitterFactor(double jitterFactor) {
             this.jitterFactor = jitterFactor;
+            return this;
+        }
+
+        /**
+         * Bounds retry amplification across all calls sharing one client.
+         * Each scheduled retry consumes one token and each successful HTTP
+         * response restores one token. Zero suppresses every retry; omitting
+         * this setting preserves the existing unlimited retry budget.
+         *
+         * @param retryBudgetCapacity non-negative shared token capacity
+         * @return this builder
+         */
+        public Builder retryBudgetCapacity(int retryBudgetCapacity) {
+            this.retryBudgetCapacity = retryBudgetCapacity;
             return this;
         }
 

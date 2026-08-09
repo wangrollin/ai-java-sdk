@@ -13,6 +13,7 @@ import io.wangrollin.ai.diagnostic.AiPayloadDiagnosticsListener;
 import io.wangrollin.ai.embedding.EmbeddingRequest;
 import io.wangrollin.ai.diagnostic.AiPayloadRequestEvent;
 import io.wangrollin.ai.diagnostic.AiRedactionPolicy;
+import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.error.AiStreamEventTooLargeException;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiRequestEvent;
@@ -217,6 +218,7 @@ class AiSdkAutoConfigurationTest {
                         "ai.sdk.clients.retrying.retry.max-attempts=2",
                         "ai.sdk.clients.retrying.retry.initial-delay=0ms",
                         "ai.sdk.clients.retrying.retry.max-delay=0ms",
+                        "ai.sdk.clients.retrying.retry.budget-capacity=1",
                         "ai.sdk.clients.retrying.retry.status-codes=503")
                 .run(context -> {
                     String text = context.getBean(AiClientRegistry.class)
@@ -422,6 +424,7 @@ class AiSdkAutoConfigurationTest {
                         "ai.sdk.retry.max-attempts=2",
                         "ai.sdk.retry.initial-delay=0ms",
                         "ai.sdk.retry.max-delay=0ms",
+                        "ai.sdk.retry.budget-capacity=1",
                         "ai.sdk.retry.status-codes=503")
                 .run(context -> {
                     String text = context.getBean(AiChatClient.class)
@@ -436,25 +439,76 @@ class AiSdkAutoConfigurationTest {
     }
 
     @Test
-    void bindsSmartRetryConfiguration() throws Exception {
-        startServer(exchange -> respond(exchange, 200, """
-                {"choices":[{"message":{"content":"ok"}}]}
-                """));
+    void zeroRetryBudgetSuppressesConfiguredRetries() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        startServer(exchange -> {
+            attempts.incrementAndGet();
+            respond(exchange, 503, """
+                    {"error":{"message":"temporary","type":"server_error","code":"temporary"}}
+                    """);
+        });
 
         contextRunner
                 .withPropertyValues(requiredProperties())
                 .withPropertyValues(
                         "ai.sdk.retry.enabled=true",
+                        "ai.sdk.retry.max-attempts=3",
+                        "ai.sdk.retry.initial-delay=0ms",
+                        "ai.sdk.retry.max-delay=0ms",
+                        "ai.sdk.retry.budget-capacity=0",
+                        "ai.sdk.retry.status-codes=503")
+                .run(context -> {
+                    assertThrows(AiException.class, () -> context.getBean(AiChatClient.class)
+                            .chat(ChatRequest.builder()
+                                    .message(ChatMessage.user("Hello"))
+                                    .build()));
+                    assertEquals(1, attempts.get());
+                });
+    }
+
+    @Test
+    void bindsSmartRetryConfiguration() {
+        String[] offlineProperties = {
+                "ai.sdk.api-key=test-key",
+                "ai.sdk.model=test-model",
+                "ai.sdk.base-url=https://example.invalid/v1"
+        };
+
+        contextRunner
+                .withPropertyValues(offlineProperties)
+                .withPropertyValues(
+                        "ai.sdk.retry.enabled=true",
                         "ai.sdk.retry.respect-retry-after=false",
                         "ai.sdk.retry.max-retry-after=15s",
-                        "ai.sdk.retry.jitter-factor=0.4")
+                        "ai.sdk.retry.jitter-factor=0.4",
+                        "ai.sdk.retry.budget-capacity=7")
                 .run(context -> {
                     AiSdkProperties.Retry retry = context.getBean(AiSdkProperties.class).getRetry();
 
                     assertFalse(retry.isRespectRetryAfter());
                     assertEquals(Duration.ofSeconds(15), retry.getMaxRetryAfter());
                     assertEquals(0.4, retry.getJitterFactor());
+                    assertEquals(7, retry.getBudgetCapacity());
                 });
+
+        contextRunner
+                .withPropertyValues(offlineProperties)
+                .withPropertyValues(
+                        "ai.sdk.retry.enabled=true",
+                        "ai.sdk.retry.budget-capacity=-1")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "retryBudgetCapacity must not be negative")));
+
+        contextRunner
+                .withPropertyValues(offlineProperties)
+                .withPropertyValues(
+                        "ai.sdk.clients.batch.api-key=batch-key",
+                        "ai.sdk.clients.batch.base-url=https://example.invalid/v1",
+                        "ai.sdk.clients.batch.model=batch-model",
+                        "ai.sdk.clients.batch.retry.enabled=true",
+                        "ai.sdk.clients.batch.retry.budget-capacity=-1")
+                .run(context -> assertTrue(hasCauseMessage(
+                        context.getStartupFailure(), "retryBudgetCapacity must not be negative")));
     }
 
     @Test

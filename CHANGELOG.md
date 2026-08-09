@@ -7,6 +7,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- Optional per-client retry-token budgets that bound cross-call retry amplification, recover on
+  successful responses, and preserve the existing unlimited behavior when omitted.
 - A 16 MiB default ceiling for serialized Chat, Responses, and Embeddings request bodies, enforced
   before transport publication with a content-safe `AiRequestTooLargeException`.
 - A configurable 1 MiB default ceiling for each successful Chat or Responses SSE event, enforced
