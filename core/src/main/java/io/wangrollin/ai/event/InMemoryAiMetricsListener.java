@@ -26,6 +26,7 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
     private long totalTokens;
     private long retryScheduledCount;
     private Duration totalRetryDelay = Duration.ZERO;
+    private long retryBudgetExhaustedCount;
     private long logicalCallCount;
     private long failedLogicalCallCount;
     private long queuedLogicalCallCount;
@@ -90,6 +91,12 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
     }
 
     @Override
+    public synchronized void retryBudgetExhausted(AiRetryBudgetExhaustedEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        retryBudgetExhaustedCount++;
+    }
+
+    @Override
     public synchronized void callCompleted(AiCallEvent event) {
         Objects.requireNonNull(event, "event must not be null");
         logicalCallCount++;
@@ -134,7 +141,8 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
                 totalLogicalCallDuration,
                 totalQueueDuration,
                 logicalCallsByOperation,
-                logicalCallsByOutcome);
+                logicalCallsByOutcome,
+                retryBudgetExhaustedCount);
     }
 
     /**
@@ -151,6 +159,7 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
         totalTokens = 0;
         retryScheduledCount = 0;
         totalRetryDelay = Duration.ZERO;
+        retryBudgetExhaustedCount = 0;
         logicalCallCount = 0;
         failedLogicalCallCount = 0;
         queuedLogicalCallCount = 0;

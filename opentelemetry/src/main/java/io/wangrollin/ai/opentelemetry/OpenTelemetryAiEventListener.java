@@ -11,6 +11,7 @@ import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryBudgetExhaustedEvent;
 import io.wangrollin.ai.event.AiRetryEvent;
 
 import java.time.Duration;
@@ -154,6 +155,28 @@ public final class OpenTelemetryAiEventListener implements AiEventListener {
         Span span = spanBuilder.startSpan();
         try {
             span.setStatus(StatusCode.OK);
+        } finally {
+            span.end(epochNanos, TimeUnit.NANOSECONDS);
+        }
+    }
+
+    @Override
+    public void retryBudgetExhausted(AiRetryBudgetExhaustedEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        long epochNanos = currentEpochNanos();
+        SpanBuilder spanBuilder = tracer.spanBuilder("ai.sdk.retry.budget.exhausted")
+                .setStartTimestamp(epochNanos, TimeUnit.NANOSECONDS)
+                .setAttribute(ATTRIBUTE_OPERATION, event.operation())
+                .setAttribute(ATTRIBUTE_STREAM, event.stream())
+                .setAttribute(ATTRIBUTE_ATTEMPT, event.failedAttempt());
+        if (event.statusCode() != null) {
+            spanBuilder.setAttribute(ATTRIBUTE_STATUS_CODE, event.statusCode());
+        }
+        Span span = spanBuilder.startSpan();
+        try {
+            // Exhaustion makes the retryable attempt terminal, so mark this
+            // pressure signal as an error without recording provider details.
+            span.setStatus(StatusCode.ERROR);
         } finally {
             span.end(epochNanos, TimeUnit.NANOSECONDS);
         }

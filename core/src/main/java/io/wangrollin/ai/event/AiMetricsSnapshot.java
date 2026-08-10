@@ -34,6 +34,7 @@ import java.util.Map;
  * @param totalQueueDuration total time logical calls spent waiting for concurrency slots
  * @param logicalCallsByOperation logical calls grouped by bounded SDK operation
  * @param logicalCallsByOutcome logical calls grouped by bounded terminal outcome
+ * @param retryBudgetExhaustedCount retries suppressed by exhausted client budgets
  */
 public record AiMetricsSnapshot(
         long startedCount,
@@ -58,7 +59,8 @@ public record AiMetricsSnapshot(
         Duration totalLogicalCallDuration,
         Duration totalQueueDuration,
         Map<String, Long> logicalCallsByOperation,
-        Map<AiCallOutcome, Long> logicalCallsByOutcome) {
+        Map<AiCallOutcome, Long> logicalCallsByOutcome,
+        long retryBudgetExhaustedCount) {
     /**
      * Creates a snapshot and defensively copies map fields.
      *
@@ -85,6 +87,7 @@ public record AiMetricsSnapshot(
      * @param totalQueueDuration total concurrency queue duration
      * @param logicalCallsByOperation logical calls grouped by operation
      * @param logicalCallsByOutcome logical calls grouped by outcome
+     * @param retryBudgetExhaustedCount retries suppressed by exhausted client budgets
      */
     public AiMetricsSnapshot {
         totalDuration = totalDuration == null ? Duration.ZERO : totalDuration;
@@ -100,6 +103,85 @@ public record AiMetricsSnapshot(
         retriesByDelaySource = Map.copyOf(retriesByDelaySource);
         logicalCallsByOperation = Map.copyOf(logicalCallsByOperation);
         logicalCallsByOutcome = Map.copyOf(logicalCallsByOutcome);
+    }
+
+    /**
+     * Preserves the pre-retry-budget-observability constructor. The new
+     * exhaustion counter defaults to zero for callers that construct snapshots.
+     *
+     * @param startedCount number of request attempts started
+     * @param succeededCount number of successful request attempts
+     * @param failedCount number of failed request attempts
+     * @param totalDuration total terminal request-attempt duration
+     * @param promptTokens prompt token total
+     * @param completionTokens completion token total
+     * @param totalTokens token total
+     * @param startedByOperation started attempts grouped by operation
+     * @param succeededByOperation successful attempts grouped by operation
+     * @param failedByOperation failed attempts grouped by operation
+     * @param terminalByModel terminal attempts grouped by model
+     * @param terminalByStatusCode terminal attempts grouped by HTTP status
+     * @param failuresByExceptionType failures grouped by exception type
+     * @param retryScheduledCount scheduled retry count
+     * @param totalRetryDelay total scheduled retry delay
+     * @param retriesByDelaySource retries grouped by delay source
+     * @param logicalCallCount complete logical calls observed
+     * @param failedLogicalCallCount logical calls that did not succeed
+     * @param queuedLogicalCallCount logical calls that waited for admission
+     * @param totalLogicalCallDuration total end-to-end call duration
+     * @param totalQueueDuration total concurrency queue duration
+     * @param logicalCallsByOperation logical calls grouped by operation
+     * @param logicalCallsByOutcome logical calls grouped by outcome
+     */
+    public AiMetricsSnapshot(
+            long startedCount,
+            long succeededCount,
+            long failedCount,
+            Duration totalDuration,
+            long promptTokens,
+            long completionTokens,
+            long totalTokens,
+            Map<String, Long> startedByOperation,
+            Map<String, Long> succeededByOperation,
+            Map<String, Long> failedByOperation,
+            Map<String, Long> terminalByModel,
+            Map<Integer, Long> terminalByStatusCode,
+            Map<String, Long> failuresByExceptionType,
+            long retryScheduledCount,
+            Duration totalRetryDelay,
+            Map<RetryDelaySource, Long> retriesByDelaySource,
+            long logicalCallCount,
+            long failedLogicalCallCount,
+            long queuedLogicalCallCount,
+            Duration totalLogicalCallDuration,
+            Duration totalQueueDuration,
+            Map<String, Long> logicalCallsByOperation,
+            Map<AiCallOutcome, Long> logicalCallsByOutcome) {
+        this(
+                startedCount,
+                succeededCount,
+                failedCount,
+                totalDuration,
+                promptTokens,
+                completionTokens,
+                totalTokens,
+                startedByOperation,
+                succeededByOperation,
+                failedByOperation,
+                terminalByModel,
+                terminalByStatusCode,
+                failuresByExceptionType,
+                retryScheduledCount,
+                totalRetryDelay,
+                retriesByDelaySource,
+                logicalCallCount,
+                failedLogicalCallCount,
+                queuedLogicalCallCount,
+                totalLogicalCallDuration,
+                totalQueueDuration,
+                logicalCallsByOperation,
+                logicalCallsByOutcome,
+                0);
     }
 
     /**

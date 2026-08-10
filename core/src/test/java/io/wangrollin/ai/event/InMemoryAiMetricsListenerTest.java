@@ -52,6 +52,11 @@ class InMemoryAiMetricsListenerTest {
                 503,
                 Duration.ofMillis(50),
                 RetryDelaySource.EXPONENTIAL_BACKOFF));
+        listener.retryBudgetExhausted(new AiRetryBudgetExhaustedEvent(
+                "chat",
+                false,
+                2,
+                503));
         listener.requestSucceeded(new AiResponseEvent(
                 "chat",
                 "provider-model",
@@ -91,6 +96,7 @@ class InMemoryAiMetricsListenerTest {
         assertEquals(1, snapshot.retryScheduledCount());
         assertEquals(Duration.ofMillis(50), snapshot.totalRetryDelay());
         assertEquals(1, snapshot.retriesByDelaySource().get(RetryDelaySource.EXPONENTIAL_BACKOFF));
+        assertEquals(1, snapshot.retryBudgetExhaustedCount());
         assertEquals(1, snapshot.logicalCallCount());
         assertEquals(0, snapshot.failedLogicalCallCount());
         assertEquals(1, snapshot.queuedLogicalCallCount());
@@ -127,6 +133,7 @@ class InMemoryAiMetricsListenerTest {
         assertEquals(0, snapshot.succeededCount());
         assertEquals(0, snapshot.failedCount());
         assertEquals(0, snapshot.retryScheduledCount());
+        assertEquals(0, snapshot.retryBudgetExhaustedCount());
         assertEquals(Duration.ZERO, snapshot.totalRetryDelay());
         assertEquals(Duration.ZERO, snapshot.totalDuration());
         assertEquals(0, snapshot.logicalCallCount());

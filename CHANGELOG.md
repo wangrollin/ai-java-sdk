@@ -7,6 +7,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- Metadata-safe retry-budget exhaustion events with logging, in-memory metrics, Micrometer, and
+  OpenTelemetry integrations, without exporting mutable token levels or client identifiers.
 - Optional per-client retry-token budgets that bound cross-call retry amplification, recover on
   successful responses, and preserve the existing unlimited behavior when omitted.
 - A 16 MiB default ceiling for serialized Chat, Responses, and Embeddings request bodies, enforced

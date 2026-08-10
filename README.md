@@ -65,7 +65,8 @@ The SDK now includes the first production-oriented layers around that foundation
 - [x] Per-call stream idle timeouts for stalled Chat and Responses body reads.
 - [x] Optional per-client active and waiting-call limits with cancellation-aware backpressure and
   fail-fast overload rejection.
-- [x] Optional success-refilled retry budgets that bound amplification across concurrent calls.
+- [x] Optional success-refilled retry budgets that bound amplification across concurrent calls and
+  expose metadata-safe exhaustion signals.
 - [x] Bounded serialized request bodies with an adjustable 16 MiB default and typed local failure.
 - [x] Bounded buffered response bodies with an adjustable 16 MiB default and typed overflow failure.
 - [x] Compilable examples for chat, streaming, responses, tool calling, diagnostics, metrics, and tests.
@@ -373,6 +374,16 @@ AiEventListener listener = new AiEventListener() {
     }
 
     @Override
+    public void retryBudgetExhausted(
+            io.wangrollin.ai.event.AiRetryBudgetExhaustedEvent event) {
+        System.err.printf(
+            "operation=%s attempt=%s status=%s retryBudgetExhausted=true%n",
+            event.operation(),
+            event.failedAttempt(),
+            event.statusCode());
+    }
+
+    @Override
     public void callCompleted(io.wangrollin.ai.event.AiCallEvent event) {
         System.out.printf(
             "operation=%s outcome=%s duration=%s queue=%s%n",
@@ -406,8 +417,9 @@ AiChatClient loggedClient = AiClient.builder()
 ```
 
 For lightweight metrics without adding a telemetry dependency, attach `InMemoryAiMetricsListener`.
-It counts lifecycle attempts, terminal statuses, models, durations, token usage, logical-call
-outcomes, and actual concurrency queue waits from the same safe event payloads.
+It counts lifecycle attempts, terminal statuses, models, durations, token usage, retry-budget
+exhaustions, logical-call outcomes, and actual concurrency queue waits from the same safe event
+payloads.
 
 ```java
 InMemoryAiMetricsListener metrics = InMemoryAiMetricsListener.create();
@@ -425,8 +437,9 @@ measuredClient.chat(ChatRequest.builder()
 
 AiMetricsSnapshot snapshot = metrics.snapshot();
 System.out.printf(
-    "attempts=%s logicalCalls=%s queuedCalls=%s%n",
+    "attempts=%s retryBudgetExhaustions=%s logicalCalls=%s queuedCalls=%s%n",
     snapshot.startedCount(),
+    snapshot.retryBudgetExhaustedCount(),
     snapshot.logicalCallCount(),
     snapshot.queuedLogicalCallCount());
 ```
@@ -439,7 +452,8 @@ diagnostic messages.
 The bridge records `ai.sdk.calls.duration` once per logical call and
 `ai.sdk.calls.queue.duration` only for calls that actually waited for a concurrency slot. Both use
 only bounded `operation`, `stream`, and `outcome` tags; the queue timer count can therefore be used
-as a saturation signal without a live, racy queue-depth gauge.
+as a saturation signal without a live, racy queue-depth gauge. Retry-budget pressure increments
+`ai.sdk.retries.budget.exhausted` with only operation, stream, and optional status tags.
 
 ```xml
 <dependency>
@@ -466,7 +480,8 @@ AiChatClient micrometerClient = AiClient.builder()
 Applications that already export OpenTelemetry traces can add the optional bridge module. The
 listener creates request-attempt spans plus one `ai.sdk.call.*` end-to-end span from the same safe
 lifecycle fields and avoids prompts, outputs, API keys, raw bodies, provider paths, base URLs,
-models, and diagnostic messages on logical-call spans by default.
+models, and diagnostic messages on logical-call spans by default. A suppressed retry creates an
+instantaneous `ai.sdk.retry.budget.exhausted` pressure span with the same bounded fields.
 
 ```xml
 <dependency>
@@ -567,10 +582,13 @@ headers or response bodies.
 `retryBudgetCapacity` optionally bounds retries across every Chat, Responses, and Embeddings call
 that shares the client. Each scheduled retry consumes one token; every 2xx response restores one
 token up to the configured capacity. When no token remains, the SDK returns the retryable response
-or throws the current transport failure without scheduling another attempt. Omit the setting to
-preserve the existing unlimited budget, or set it to zero to suppress all retries while retaining
-the rest of the policy configuration. The budget is local and in-memory; it complements, rather
-than replaces, provider quotas and application-level admission control.
+or throws the current transport failure without scheduling another attempt. It also emits one
+`AiRetryBudgetExhaustedEvent` containing only operation, stream flag, failed attempt, and optional
+status code. Logging, in-memory metrics, Micrometer, and OpenTelemetry consume that event without
+exporting model, URL, path, configured capacity, remaining token count, or client name. Omit the
+setting to preserve the existing unlimited budget, or set it to zero to suppress all retries while
+retaining the rest of the policy configuration. The budget is local and in-memory; it complements,
+rather than replaces, provider quotas and application-level admission control.
 
 ## Call Cancellation and Stream Timeouts
 

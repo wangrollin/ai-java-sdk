@@ -15,26 +15,27 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M13 - Bounded Retry Budgets
+Name: M14 - Retry Budget Exhaustion Telemetry
 
-Status: completed (2026-08-09)
+Status: completed (2026-08-10)
 
 Goal:
 
-- Bound aggregate retry amplification across concurrent calls sharing one client.
-- Recover retry capacity after successful provider responses without adding a background refill task.
-- Preserve the original provider response or transport failure when no retry token is available.
+- Make locally suppressed retries observable without exporting mutable retry-token state.
+- Distinguish budget exhaustion from ordinary attempt-limit termination for both status and transport
+  failures.
+- Keep signals bounded and safe across logging, metrics, and tracing integrations.
 
 Completion criteria:
 
-- Retry policies accept an optional non-negative token capacity; omission stays unlimited and zero
-  suppresses every retry without disabling the first attempt.
-- Status and transport retries consume the same atomic per-client budget, and concurrent failures
-  cannot overdraw it.
-- Every 2xx response restores one token up to capacity; a suppressed retry creates no delay, retry
-  event, discarded response body, or extra provider request.
-- Default and named Spring Boot clients own independent budgets, with focused deterministic tests
-  and normal compile, package, and Javadoc verification and no version or Release work.
+- A retryable status or transport failure emits exactly one exhaustion event when the configured
+  budget denies another attempt; reaching the policy attempt limit does not emit it.
+- Event fields are limited to operation, stream flag, failed attempt, and optional HTTP status; no
+  client, model, URL, path, capacity, remaining-token, request, or response data is exposed.
+- Logging, in-memory metrics, Micrometer, and OpenTelemetry translate the event into an instantaneous
+  signal without a live gauge or named-client dimension.
+- Focused deterministic tests and normal compile, package, and Javadoc verification pass without
+  coordinate, version, tag, or Release work.
 
 ## M2 Audit Result
 
@@ -46,6 +47,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-10: Added a metadata-safe event for retries suppressed specifically by budget exhaustion.
+  Logging, in-memory snapshots, Micrometer, and OpenTelemetry expose bounded event/count signals
+  without live token state, capacity, model, endpoint, payload, or named-client dimensions.
 - 2026-08-09: Added optional success-refilled retry-token budgets shared by Chat, Responses, and
   Embeddings calls on one client. Exhaustion preserves the current provider or transport failure
   without another attempt, while default and named Spring clients own independent capacity.
@@ -189,6 +193,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   provider quotas, or an explicit retry/backpressure policy for rejected work.
 - Retry budgets are process-local and do not limit first attempts; deployments still need appropriate
   active-call limits and provider-side quotas, especially across multiple application instances.
+- Retry-budget exhaustion telemetry is cumulative and event-based; it intentionally does not expose
+  remaining tokens or distinguish named clients that share one listener.
 - Documentation can drift from implementation unless examples and verification commands remain part of normal Maven checks.
 - JUnit snippets in the testing guide are documentation rather than compiled test sources; the
   framework-neutral example and focused `FakeAiClientTest` coverage must remain aligned with them.
@@ -214,8 +220,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
-3. Evaluate metadata-safe visibility for retry-budget exhaustion before expanding the lifecycle
-   event contract or adding live retry-budget gauges.
+3. Evaluate a bounded per-client circuit breaker for sustained outages, using exhaustion telemetry
+   as evidence before suppressing first attempts or adding probe state.
 
 ## Long-Term Goal Review
 

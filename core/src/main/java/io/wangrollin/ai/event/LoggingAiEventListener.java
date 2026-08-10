@@ -135,6 +135,23 @@ public final class LoggingAiEventListener implements AiEventListener {
     }
 
     @Override
+    public void retryBudgetExhausted(AiRetryBudgetExhaustedEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        if (!logger.isLoggable(failedLevel)) {
+            return;
+        }
+        // Budget observations intentionally stay smaller than attempt events:
+        // the owning listener identifies the client without logging its model
+        // or endpoint as additional operational dimensions.
+        log(failedLevel, fields("ai.request.retry.budget.exhausted")
+                .add("operation=" + event.operation())
+                .add("stream=" + event.stream())
+                .add("failedAttempt=" + event.failedAttempt())
+                .add(optional("statusCode", event.statusCode()))
+                .toString());
+    }
+
+    @Override
     public void callCompleted(AiCallEvent event) {
         Objects.requireNonNull(event, "event must not be null");
         Level level = event.outcome() == AiCallOutcome.SUCCEEDED ? succeededLevel : failedLevel;

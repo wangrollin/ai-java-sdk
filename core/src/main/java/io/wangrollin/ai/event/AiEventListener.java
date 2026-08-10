@@ -51,6 +51,16 @@ public interface AiEventListener {
     }
 
     /**
+     * Called when a retryable provider response or transport failure cannot
+     * schedule another attempt because the client's retry budget is exhausted.
+     * This is an instantaneous observation rather than a live budget gauge.
+     *
+     * @param event bounded retry-budget exhaustion metadata
+     */
+    default void retryBudgetExhausted(AiRetryBudgetExhaustedEvent event) {
+    }
+
+    /**
      * Called once when a complete logical SDK call ends. The duration covers
      * concurrency queueing, every HTTP attempt and retry delay, parsing, and a
      * returned stream's lifetime.

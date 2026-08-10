@@ -115,6 +115,28 @@ class LoggingAiEventListenerTest {
     }
 
     @Test
+    void logsRetryBudgetExhaustionWithoutClientOrProviderIdentifiers() {
+        RecordingLogger logger = new RecordingLogger();
+        LoggingAiEventListener listener = LoggingAiEventListener.create(logger);
+
+        listener.retryBudgetExhausted(new AiRetryBudgetExhaustedEvent(
+                "embedding",
+                false,
+                2,
+                429));
+
+        LoggedEntry entry = logger.entries.get(0);
+        assertEquals(Level.WARNING, entry.level());
+        assertTrue(entry.message().contains("event=ai.request.retry.budget.exhausted"));
+        assertTrue(entry.message().contains("operation=embedding"));
+        assertTrue(entry.message().contains("failedAttempt=2"));
+        assertTrue(entry.message().contains("statusCode=429"));
+        assertFalse(entry.message().contains("model="));
+        assertFalse(entry.message().contains("path="));
+        assertFalse(entry.message().contains("capacity="));
+    }
+
+    @Test
     void logsOneSafeLogicalCallSummaryAtItsOutcomeLevel() {
         RecordingLogger logger = new RecordingLogger();
         LoggingAiEventListener listener = LoggingAiEventListener.create(logger);

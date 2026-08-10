@@ -10,6 +10,7 @@ import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryBudgetExhaustedEvent;
 import io.wangrollin.ai.event.AiRetryEvent;
 
 import java.util.Objects;
@@ -103,6 +104,18 @@ public final class MicrometerAiEventListener implements AiEventListener {
                 .and("source", event.delaySource().name(), "status", statusTag(event.statusCode()));
         counter("retries.scheduled", tags).increment();
         timer("retries.delay", tags).record(event.delay());
+    }
+
+    @Override
+    public void retryBudgetExhausted(AiRetryBudgetExhaustedEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        // A counter answers whether the local pressure boundary is suppressing
+        // retries without exporting mutable token counts as a racy live gauge.
+        Tags tags = Tags.of(
+                "operation", event.operation(),
+                "stream", String.valueOf(event.stream()),
+                "status", statusTag(event.statusCode()));
+        counter("retries.budget.exhausted", tags).increment();
     }
 
     @Override

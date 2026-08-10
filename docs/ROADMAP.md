@@ -308,9 +308,28 @@ Outcome:
 - Each scheduled status or transport retry consumes one token, while every 2xx response restores one
   token up to capacity so isolated transient failures do not permanently disable retry recovery.
 - Concurrent calls share one atomic budget, abandoned retry scheduling returns its reservation, and
-  exhaustion creates no retry event, delay, discarded response body, or extra HTTP attempt.
+  exhaustion creates no retry-scheduled event, delay, discarded response body, or extra HTTP attempt.
 - Spring Boot default and named clients configure and own independent `retry.budget-capacity` values
   without changing coordinates, tags, versions, or Releases.
+
+## M14 - Retry Budget Exhaustion Telemetry
+
+Status: completed (2026-08-10)
+
+Intent:
+
+- Let operators distinguish retry-budget pressure from ordinary attempt-limit exhaustion without
+  exposing mutable token state or adding a polling API.
+- Keep exhaustion signals safe to aggregate across default and named clients that share a listener.
+
+Outcome:
+
+- Retryable status and transport failures emit one `AiRetryBudgetExhaustedEvent` only when the
+  configured budget denies another attempt; normal attempt limits and unlimited budgets do not.
+- The event contains only operation, stream flag, failed attempt, and optional status code, omitting
+  client names, models, endpoints, configured capacity, remaining tokens, and provider content.
+- Safe logging, in-memory snapshots, Micrometer counters, and OpenTelemetry spans expose the same
+  instantaneous signal without a live gauge, coordinate change, version, tag, or Release.
 
 ## Later Candidate Milestones
 

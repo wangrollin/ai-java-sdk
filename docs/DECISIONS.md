@@ -649,3 +649,28 @@ Implications:
   budget-neutral, while sustained outages exhaust tokens and stop amplification.
 - Retry reservations abandoned before another attempt begins are returned. Spring default and named
   clients own separate budgets, and no coordinate, version, tag, or Release changes.
+
+## 2026-08-10 - Observe Retry-Budget Exhaustion as Terminal Events
+
+Decision: Emit one metadata-safe event when a retryable failure cannot reserve a retry token, and
+translate it into logs, counters, and an instantaneous trace span. Do not export a live token gauge.
+
+Context:
+
+- M13 deliberately emits no retry-scheduled event when the shared budget denies retry pressure, so
+  operators otherwise cannot distinguish budget exhaustion from an ordinary terminal attempt.
+- Available tokens change concurrently and are meaningful only within one executor. A live gauge
+  would require polling and client identity semantics that the shared named-client listener avoids.
+- Capacity, model, endpoint, and provider payload fields are unnecessary to answer whether local
+  retry pressure is being suppressed and could expose configuration or increase cardinality.
+
+Implications:
+
+- `AiRetryBudgetExhaustedEvent` contains only operation, stream flag, failed attempt, and optional
+  status code. Status and transport paths emit it exactly when token reservation fails.
+- Maximum-attempt termination, disabled retries, and unlimited budgets do not emit exhaustion; the
+  original provider response or transport exception remains the caller-visible failure.
+- Logging uses the failure level, in-memory metrics expose a cumulative count, Micrometer exports a
+  bounded-tag counter, and OpenTelemetry emits an instantaneous error span. None expose live token
+  levels, capacity, model, URL, path, payload content, or a named-client dimension.
+- This unreleased observability work changes no coordinate, version, tag, or Release.

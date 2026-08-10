@@ -16,6 +16,7 @@ import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryBudgetExhaustedEvent;
 import io.wangrollin.ai.event.AiRetryEvent;
 import io.wangrollin.ai.event.RetryDelaySource;
 import io.wangrollin.ai.internal.control.AiCallControl;
@@ -145,7 +146,9 @@ public final class AiHttpExecutor {
                 if (!retryBudget.tryConsume()) {
                     // Preserve the provider response as the terminal result.
                     // The adapter can still parse its bounded error payload,
-                    // while no retry event, delay, or extra request is created.
+                    // while only the safe exhaustion signal is emitted: no
+                    // retry-scheduled event, delay, or extra request is created.
+                    emitRetryBudgetExhausted(spec, attempt, response.statusCode());
                     restoreRetryBudgetAfterSuccess(response.statusCode());
                     return new AiHttpResult<>(response, attempt, duration);
                 }
@@ -198,7 +201,11 @@ public final class AiHttpExecutor {
                 Duration duration = elapsedSince(startNanos);
                 AiException exception = new AiException("Failed to send " + spec.requestDescription(), e);
                 emitFailure(spec.operation(), spec.model(), spec.path(), spec.stream(), attempt, null, duration, exception);
-                if (attempt == retryPolicy.maxAttempts() || !retryBudget.tryConsume()) {
+                if (attempt == retryPolicy.maxAttempts()) {
+                    throw exception;
+                }
+                if (!retryBudget.tryConsume()) {
+                    emitRetryBudgetExhausted(spec, attempt, null);
                     throw exception;
                 }
                 boolean retryReady = false;
@@ -507,6 +514,17 @@ public final class AiHttpExecutor {
                 statusCode,
                 schedule.delay(),
                 schedule.source()));
+    }
+
+    private void emitRetryBudgetExhausted(
+            AiHttpRequestSpec spec,
+            int failedAttempt,
+            Integer statusCode) {
+        eventListener.retryBudgetExhausted(new AiRetryBudgetExhaustedEvent(
+                spec.operation(),
+                spec.stream(),
+                failedAttempt,
+                statusCode));
     }
 
     private void sleepBeforeRetry(

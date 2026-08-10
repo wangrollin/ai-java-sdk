@@ -13,6 +13,7 @@ import io.wangrollin.ai.event.AiCallOutcome;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryBudgetExhaustedEvent;
 import io.wangrollin.ai.event.AiRetryEvent;
 import io.wangrollin.ai.event.RetryDelaySource;
 import org.junit.jupiter.api.Test;
@@ -172,6 +173,27 @@ class OpenTelemetryAiEventListenerTest {
         assertEquals("RETRY_AFTER", span.getAttributes().get(RETRY_DELAY_SOURCE));
         assertEquals(429L, span.getAttributes().get(HTTP_STATUS));
         assertFalse(span.getAttributes().asMap().values().contains("/embeddings"));
+    }
+
+    @Test
+    void createsRetryBudgetExhaustionSpanWithoutProviderIdentifiers() {
+        TestTelemetry telemetry = TestTelemetry.create();
+        OpenTelemetryAiEventListener listener = OpenTelemetryAiEventListener.create(telemetry.openTelemetry());
+
+        listener.retryBudgetExhausted(new AiRetryBudgetExhaustedEvent(
+                "chat",
+                false,
+                2,
+                null));
+
+        SpanData span = telemetry.onlySpan();
+        assertEquals("ai.sdk.retry.budget.exhausted", span.getName());
+        assertEquals(StatusCode.ERROR, span.getStatus().getStatusCode());
+        assertEquals("chat", span.getAttributes().get(AI_OPERATION));
+        assertEquals(false, span.getAttributes().get(AI_STREAM));
+        assertEquals(2L, span.getAttributes().get(AI_ATTEMPT));
+        assertFalse(span.getAttributes().asMap().containsKey(AI_MODEL));
+        assertFalse(span.getAttributes().asMap().containsKey(HTTP_STATUS));
     }
 
     @Test

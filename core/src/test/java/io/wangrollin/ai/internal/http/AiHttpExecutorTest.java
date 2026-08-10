@@ -14,6 +14,7 @@ import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryBudgetExhaustedEvent;
 import io.wangrollin.ai.event.AiRetryEvent;
 import io.wangrollin.ai.event.RetryDelaySource;
 import io.wangrollin.ai.internal.control.AiCallControl;
@@ -53,6 +54,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -127,6 +129,11 @@ class AiHttpExecutorTest {
         assertEquals(2, transientAfterRetrySuccess.attempt());
         assertEquals(8, httpClient.attempts());
         assertEquals(3, events.retries.size());
+        assertEquals(2, events.retryBudgetExhaustions.size());
+        assertEquals(List.of(2, 1), events.retryBudgetExhaustions.stream()
+                .map(AiRetryBudgetExhaustedEvent::failedAttempt)
+                .toList());
+        assertEquals(503, events.retryBudgetExhaustions.get(0).statusCode());
     }
 
     @Test
@@ -150,6 +157,9 @@ class AiHttpExecutorTest {
         assertEquals(2, httpClient.attempts());
         assertEquals(2, events.failed.size());
         assertEquals(1, events.retries.size());
+        assertEquals(1, events.retryBudgetExhaustions.size());
+        assertEquals(2, events.retryBudgetExhaustions.get(0).failedAttempt());
+        assertNull(events.retryBudgetExhaustions.get(0).statusCode());
     }
 
     @Test
@@ -195,6 +205,7 @@ class AiHttpExecutorTest {
         assertEquals(1, events.started.size());
         assertEquals(1, events.failed.size());
         assertEquals(AiException.class.getName(), events.failed.get(0).exceptionType());
+        assertTrue(events.retryBudgetExhaustions.isEmpty());
     }
 
     @Test
@@ -526,6 +537,7 @@ class AiHttpExecutorTest {
         private final List<AiResponseEvent> succeeded = new ArrayList<>();
         private final List<AiFailureEvent> failed = new ArrayList<>();
         private final List<AiRetryEvent> retries = new ArrayList<>();
+        private final List<AiRetryBudgetExhaustedEvent> retryBudgetExhaustions = new ArrayList<>();
         private final List<String> order = new ArrayList<>();
         private final CountDownLatch retryScheduled = new CountDownLatch(1);
 
@@ -551,6 +563,12 @@ class AiHttpExecutorTest {
             retries.add(event);
             order.add("retry:" + event.nextAttempt());
             retryScheduled.countDown();
+        }
+
+        @Override
+        public void retryBudgetExhausted(AiRetryBudgetExhaustedEvent event) {
+            retryBudgetExhaustions.add(event);
+            order.add("retry-budget-exhausted:" + event.failedAttempt());
         }
 
         private boolean awaitRetryScheduled() throws InterruptedException {

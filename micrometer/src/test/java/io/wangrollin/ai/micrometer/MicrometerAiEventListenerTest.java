@@ -10,6 +10,7 @@ import io.wangrollin.ai.event.AiCallOutcome;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
 import io.wangrollin.ai.event.AiResponseEvent;
+import io.wangrollin.ai.event.AiRetryBudgetExhaustedEvent;
 import io.wangrollin.ai.event.AiRetryEvent;
 import io.wangrollin.ai.event.RetryDelaySource;
 import org.junit.jupiter.api.Test;
@@ -71,6 +72,11 @@ class MicrometerAiEventListenerTest {
                 503,
                 Duration.ofMillis(250),
                 RetryDelaySource.RETRY_AFTER));
+        listener.retryBudgetExhausted(new AiRetryBudgetExhaustedEvent(
+                "response.stream",
+                true,
+                3,
+                503));
 
         assertEquals(1.0, registry.get("ai.sdk.requests.started")
                 .tag("operation", "chat")
@@ -103,6 +109,12 @@ class MicrometerAiEventListenerTest {
                 .tag("source", "RETRY_AFTER")
                 .timer()
                 .totalTime(java.util.concurrent.TimeUnit.NANOSECONDS));
+        assertEquals(1.0, registry.get("ai.sdk.retries.budget.exhausted")
+                .tag("operation", "response.stream")
+                .tag("stream", "true")
+                .tag("status", "503")
+                .counter()
+                .count());
     }
 
     @Test
