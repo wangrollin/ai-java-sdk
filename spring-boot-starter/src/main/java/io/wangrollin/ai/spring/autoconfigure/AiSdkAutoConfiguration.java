@@ -4,6 +4,7 @@ import io.wangrollin.ai.client.AiChatClient;
 import io.wangrollin.ai.client.AiClient;
 import io.wangrollin.ai.client.AiEmbeddingClient;
 import io.wangrollin.ai.client.AiResponseClient;
+import io.wangrollin.ai.client.CircuitBreakerPolicy;
 import io.wangrollin.ai.client.RetryPolicy;
 import io.wangrollin.ai.diagnostic.AiPayloadDiagnosticsListener;
 import io.wangrollin.ai.diagnostic.AiRedactionPolicy;
@@ -67,6 +68,7 @@ public class AiSdkAutoConfiguration {
                 builder,
                 properties.getMaxConcurrentCalls(),
                 properties.getMaxQueuedCalls());
+        applyCircuitBreaker(builder, properties.getCircuitBreaker());
 
         return builder.build();
     }
@@ -137,6 +139,7 @@ public class AiSdkAutoConfiguration {
                 builder,
                 properties.getMaxConcurrentCalls(),
                 properties.getMaxQueuedCalls());
+        applyCircuitBreaker(builder, properties.getCircuitBreaker());
         return builder.build();
     }
 
@@ -150,6 +153,22 @@ public class AiSdkAutoConfiguration {
         if (maxQueuedCalls != null) {
             builder.maxQueuedCalls(maxQueuedCalls);
         }
+    }
+
+    private static void applyCircuitBreaker(
+            AiClient.Builder builder,
+            AiSdkProperties.CircuitBreaker circuitBreaker) {
+        if (circuitBreaker == null || !circuitBreaker.isEnabled()) {
+            return;
+        }
+        CircuitBreakerPolicy.Builder policy = CircuitBreakerPolicy.builder()
+                .failureThreshold(circuitBreaker.getFailureThreshold())
+                .openDuration(circuitBreaker.getOpenDuration());
+        Set<Integer> failureStatusCodes = circuitBreaker.getFailureStatusCodes();
+        if (failureStatusCodes != null) {
+            policy.failureStatusCodes(failureStatusCodes);
+        }
+        builder.circuitBreakerPolicy(policy.build());
     }
 
     private static String requireClientName(String name) {

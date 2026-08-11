@@ -1,6 +1,7 @@
 package io.wangrollin.ai.internal.control;
 
 import io.wangrollin.ai.error.AiCallCancelledException;
+import io.wangrollin.ai.error.AiCircuitOpenException;
 import io.wangrollin.ai.error.AiConcurrencyRejectedException;
 import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.error.AiException;
@@ -73,6 +74,23 @@ public final class AiLogicalCall implements AutoCloseable {
         }
         this.control = Objects.requireNonNull(control, "control must not be null");
         return control;
+    }
+
+    /**
+     * Enters the per-client circuit before concurrency queueing. Rejections are
+     * reported back to this tracker so they retain a distinct safe outcome.
+     *
+     * @param circuitBreaker optional per-client circuit breaker
+     * @return circuit ownership for the transport operation
+     */
+    public AiCircuitBreaker.Permit protect(AiCircuitBreaker circuitBreaker) {
+        Objects.requireNonNull(circuitBreaker, "circuitBreaker must not be null");
+        AiCallControl currentControl;
+        synchronized (this) {
+            currentControl = Objects.requireNonNull(control, "call control must be set before circuit admission");
+        }
+        currentControl.throwIfStopped(requestDescription);
+        return circuitBreaker.acquire(requestDescription, this::failed);
     }
 
     /**
@@ -191,6 +209,9 @@ public final class AiLogicalCall implements AutoCloseable {
         }
         if (failure instanceof AiConcurrencyRejectedException) {
             return AiCallOutcome.CONCURRENCY_REJECTED;
+        }
+        if (failure instanceof AiCircuitOpenException) {
+            return AiCallOutcome.CIRCUIT_OPEN;
         }
         return AiCallOutcome.FAILED;
     }

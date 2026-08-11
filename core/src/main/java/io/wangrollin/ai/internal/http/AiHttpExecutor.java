@@ -20,6 +20,7 @@ import io.wangrollin.ai.event.AiRetryBudgetExhaustedEvent;
 import io.wangrollin.ai.event.AiRetryEvent;
 import io.wangrollin.ai.event.RetryDelaySource;
 import io.wangrollin.ai.internal.control.AiCallControl;
+import io.wangrollin.ai.internal.control.AiCircuitBreaker;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -126,11 +127,26 @@ public final class AiHttpExecutor {
             AiHttpRequestSpec spec,
             HttpResponse.BodyHandler<T> bodyHandler,
             AiCallControl control) {
+        return send(spec, bodyHandler, control, AiCircuitBreaker.untrackedPermit());
+    }
+
+    /**
+     * Sends an operation admitted by the owning client's circuit breaker.
+     * The permit is revalidated after local queueing and observes only the
+     * final response or transport failure after retry handling completes.
+     */
+    public <T> AiHttpResult<T> send(
+            AiHttpRequestSpec spec,
+            HttpResponse.BodyHandler<T> bodyHandler,
+            AiCallControl control,
+            AiCircuitBreaker.Permit circuitPermit) {
         Objects.requireNonNull(spec, "spec must not be null");
         Objects.requireNonNull(bodyHandler, "bodyHandler must not be null");
         Objects.requireNonNull(control, "control must not be null");
+        Objects.requireNonNull(circuitPermit, "circuitPermit must not be null");
         String requestDescription = capitalize(spec.requestDescription());
         control.throwIfStopped(requestDescription);
+        circuitPermit.ensureAdmitted();
         emitPayloadRequest(spec.operation(), spec.model(), spec.path(), spec.stream(), spec.payloadBody());
         for (int attempt = 1; attempt <= retryPolicy.maxAttempts(); attempt++) {
             control.throwIfStopped(requestDescription);
@@ -141,6 +157,7 @@ public final class AiHttpExecutor {
                 Duration duration = elapsedSince(startNanos);
                 if (!shouldRetryResponse(response.statusCode(), attempt)) {
                     restoreRetryBudgetAfterSuccess(response.statusCode());
+                    circuitPermit.recordResponse(response.statusCode());
                     return new AiHttpResult<>(response, attempt, duration);
                 }
                 if (!retryBudget.tryConsume()) {
@@ -150,6 +167,7 @@ public final class AiHttpExecutor {
                     // retry-scheduled event, delay, or extra request is created.
                     emitRetryBudgetExhausted(spec, attempt, response.statusCode());
                     restoreRetryBudgetAfterSuccess(response.statusCode());
+                    circuitPermit.recordResponse(response.statusCode());
                     return new AiHttpResult<>(response, attempt, duration);
                 }
                 boolean retryReady = false;
@@ -202,10 +220,12 @@ public final class AiHttpExecutor {
                 AiException exception = new AiException("Failed to send " + spec.requestDescription(), e);
                 emitFailure(spec.operation(), spec.model(), spec.path(), spec.stream(), attempt, null, duration, exception);
                 if (attempt == retryPolicy.maxAttempts()) {
+                    circuitPermit.recordTransportFailure();
                     throw exception;
                 }
                 if (!retryBudget.tryConsume()) {
                     emitRetryBudgetExhausted(spec, attempt, null);
+                    circuitPermit.recordTransportFailure();
                     throw exception;
                 }
                 boolean retryReady = false;

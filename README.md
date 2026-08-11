@@ -67,6 +67,7 @@ The SDK now includes the first production-oriented layers around that foundation
   fail-fast overload rejection.
 - [x] Optional success-refilled retry budgets that bound amplification across concurrent calls and
   expose metadata-safe exhaustion signals.
+- [x] Optional per-client circuit breakers that suppress first attempts during sustained outages.
 - [x] Bounded serialized request bodies with an adjustable 16 MiB default and typed local failure.
 - [x] Bounded buffered response bodies with an adjustable 16 MiB default and typed overflow failure.
 - [x] Compilable examples for chat, streaming, responses, tool calling, diagnostics, metrics, and tests.
@@ -659,6 +660,33 @@ quota shared by separately constructed clients. Queued cancellation and total de
 waiting capacity. When an event listener is configured, terminal `AiCallEvent` values expose whether
 admission queued and how long it waited.
 
+## Client Circuit Breakers
+
+Use `circuitBreakerPolicy(...)` to stop sending first attempts while one client is experiencing a
+sustained provider outage. The breaker observes only the final outcome after retries: terminal
+transport failures and configured HTTP statuses count toward the threshold, while any other provider
+response resets it.
+
+```java
+AiClient client = AiClient.builder()
+    .apiKey(System.getenv("OPENAI_API_KEY"))
+    .baseUrl(System.getenv("OPENAI_BASE_URL"))
+    .defaultModel("gpt-4.1-mini")
+    .circuitBreakerPolicy(CircuitBreakerPolicy.builder()
+        .failureThreshold(5)
+        .openDuration(Duration.ofSeconds(30))
+        .failureStatusCodes(Set.of(429, 500, 502, 503, 504))
+        .build())
+    .build();
+```
+
+The breaker is disabled when the policy is omitted. Once open, calls fail locally with
+`AiCircuitOpenException` and the bounded logical-call outcome `CIRCUIT_OPEN`, without request
+serialization, payload diagnostics, or an HTTP attempt. After the open interval, exactly one call
+becomes a half-open probe. A qualifying failure restarts the interval; any other provider response
+closes the circuit. Cancellation, deadlines, parsing failures, and local size limits do not alter
+the failure sequence. State is local to one `AiClient` and is not shared across application instances.
+
 ## Request Body Limits
 
 Chat, Responses, and Embeddings adapters serialize provider JSON before an HTTP request is built.
@@ -918,6 +946,10 @@ ai.sdk.retry.max-retry-after=60s
 ai.sdk.retry.jitter-factor=0.0
 ai.sdk.retry.budget-capacity=32
 ai.sdk.retry.status-codes=429,500,502,503,504
+ai.sdk.circuit-breaker.enabled=true
+ai.sdk.circuit-breaker.failure-threshold=5
+ai.sdk.circuit-breaker.open-duration=30s
+ai.sdk.circuit-breaker.failure-status-codes=429,500,502,503,504
 ```
 
 The starter creates one default `AiClient` bean when the application has not already defined an
@@ -944,6 +976,9 @@ or `java.net.http.HttpClient` beans, the starter passes them into the SDK builde
 disabled unless `ai.sdk.retry.enabled=true` is set, matching the core SDK default behavior. Omit
 `ai.sdk.retry.budget-capacity` to preserve the unlimited retry budget; when configured, it must be
 non-negative and is owned independently by the default client. Omit
+`ai.sdk.circuit-breaker.enabled` or leave it false to preserve circuit-free behavior. When enabled,
+the threshold and open duration must be positive; omission of its status list uses the core defaults.
+Omit
 `ai.sdk.max-concurrent-calls` to preserve unbounded concurrency. `ai.sdk.max-queued-calls` requires
 an active-call limit; omit it for unlimited waiting or set it to zero for fail-fast admission.
 `ai.sdk.max-request-bytes` defaults independently to 16 MiB and must remain positive.
@@ -979,10 +1014,13 @@ ai.sdk.clients.embeddings.max-queued-calls=16
 ai.sdk.clients.embeddings.retry.enabled=true
 ai.sdk.clients.embeddings.retry.max-attempts=3
 ai.sdk.clients.embeddings.retry.budget-capacity=8
+ai.sdk.clients.embeddings.circuit-breaker.enabled=true
+ai.sdk.clients.embeddings.circuit-breaker.failure-threshold=5
+ai.sdk.clients.embeddings.circuit-breaker.open-duration=30s
 ```
 
-Each named client owns its own retry budget; tokens and successful-response replenishment never
-cross client boundaries.
+Each named client owns its own retry budget and circuit state; tokens, successful-response
+replenishment, failure sequences, and recovery probes never cross client boundaries.
 
 The starter exposes an immutable `AiClientRegistry`. The existing client is registered as
 `default`; additional names use lowercase kebab-case and are selected explicitly at an

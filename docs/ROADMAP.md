@@ -331,6 +331,27 @@ Outcome:
 - Safe logging, in-memory snapshots, Micrometer counters, and OpenTelemetry spans expose the same
   instantaneous signal without a live gauge, coordinate change, version, tag, or Release.
 
+## M15 - Per-Client Circuit Breakers
+
+Status: completed (2026-08-11)
+
+Intent:
+
+- Suppress first attempts during sustained provider outages without changing default client behavior.
+- Count one terminal transport outcome after retries rather than opening on individual attempts.
+- Allow bounded recovery probing without a scheduler, polling API, or application-wide shared state.
+
+Outcome:
+
+- `AiClient.Builder.circuitBreakerPolicy(...)` optionally opens after consecutive configured HTTP
+  statuses or transport failures; omission keeps every logical call eligible for transport.
+- Open circuits reject with `AiCircuitOpenException` and `CIRCUIT_OPEN` before request serialization,
+  payload diagnostics, or an HTTP attempt; admission is revalidated after local concurrency waits.
+- A monotonic cooldown admits exactly one half-open probe. Its qualifying failure restarts cooldown,
+  another provider response closes the circuit, and local control or parsing failures remain neutral.
+- Spring Boot default and named clients own independent policies and runtime state without coordinate,
+  version, tag, or Release changes.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

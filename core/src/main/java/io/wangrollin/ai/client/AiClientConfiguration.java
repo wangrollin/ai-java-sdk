@@ -5,6 +5,7 @@ import io.wangrollin.ai.internal.provider.AnthropicProviderAdapter;
 import io.wangrollin.ai.internal.provider.OpenAiCompatibleProviderAdapter;
 
 import java.net.URI;
+import java.time.Duration;
 
 /**
  * Keeps construction-only normalization outside the already broad HTTP client.
@@ -28,6 +29,22 @@ final class AiClientConfiguration {
             throw new IllegalArgumentException(name + " must not be blank");
         }
         return value;
+    }
+
+    static Duration positiveDuration(Duration value, Duration defaultValue, String name) {
+        Duration resolved = value == null ? defaultValue : value;
+        if (resolved == null || resolved.isZero() || resolved.isNegative()) {
+            throw new IllegalArgumentException(name + " must be positive");
+        }
+        return resolved;
+    }
+
+    static int positiveInt(Integer value, int defaultValue, String name) {
+        int resolved = value == null ? defaultValue : value;
+        if (resolved < 1) {
+            throw new IllegalArgumentException(name + " must be positive");
+        }
+        return resolved;
     }
 
     static AiProviderAdapter providerAdapter(AiProvider provider) {

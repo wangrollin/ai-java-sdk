@@ -23,5 +23,8 @@ public enum AiCallOutcome {
     STREAM_IDLE_TIMEOUT,
 
     /** A bounded per-client concurrency queue had no remaining capacity. */
-    CONCURRENCY_REJECTED
+    CONCURRENCY_REJECTED,
+
+    /** A client-local circuit breaker rejected the call before transport. */
+    CIRCUIT_OPEN
 }

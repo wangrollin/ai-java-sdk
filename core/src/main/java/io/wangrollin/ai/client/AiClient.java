@@ -14,6 +14,7 @@ import io.wangrollin.ai.error.AiDeadlineExceededException;
 import io.wangrollin.ai.error.AiException;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.internal.control.AiCallControl;
+import io.wangrollin.ai.internal.control.AiCircuitBreaker;
 import io.wangrollin.ai.internal.control.AiConcurrencyLimiter;
 import io.wangrollin.ai.internal.control.AiControlledInputStream;
 import io.wangrollin.ai.internal.control.AiLogicalCall;
@@ -50,29 +51,19 @@ import java.util.function.Consumer;
  * depend on the smaller {@link AiChatClient} contract where possible.
  */
 public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddingClient {
-    /**
-     * Default OpenAI-compatible API base URL.
-     */
+    /** Default OpenAI-compatible API base URL. */
     public static final String DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
-    /**
-     * Default request and connection timeout.
-     */
+    /** Default request and connection timeout. */
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30);
 
-    /**
-     * Default maximum serialized UTF-8 request body size.
-     */
+    /** Default maximum serialized UTF-8 request body size. */
     public static final int DEFAULT_MAX_REQUEST_BYTES = 16 * 1024 * 1024;
 
-    /**
-     * Default maximum body size for responses buffered for JSON parsing.
-     */
+    /** Default maximum body size for responses buffered for JSON parsing. */
     public static final int DEFAULT_MAX_BUFFERED_RESPONSE_BYTES = 16 * 1024 * 1024;
 
-    /**
-     * Default maximum field bytes accepted in one server-sent event.
-     */
+    /** Default maximum field bytes accepted in one server-sent event. */
     public static final int DEFAULT_MAX_STREAM_EVENT_BYTES = SseEventReader.DEFAULT_MAX_EVENT_BYTES;
 
     private final String defaultModel;
@@ -80,6 +71,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     private final AiProviderAdapter providerAdapter;
     private final AiHttpExecutor httpExecutor;
     private final AiHttpRequestFactory requestFactory;
+    private final AiCircuitBreaker circuitBreaker;
     private final AiConcurrencyLimiter concurrencyLimiter;
     private final AiEventListener eventListener;
     private final int maxStreamEventBytes;
@@ -94,33 +86,19 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         this.defaultEmbeddingModel = builder.defaultEmbeddingModel == null
                 ? this.defaultModel
                 : AiClientConfiguration.requireText(builder.defaultEmbeddingModel, "defaultEmbeddingModel");
-        Duration timeout = builder.timeout == null ? DEFAULT_TIMEOUT : builder.timeout;
-        if (timeout.isZero() || timeout.isNegative()) {
-            throw new IllegalArgumentException("timeout must be positive");
-        }
-        int maxRequestBytes = builder.maxRequestBytes == null
-                ? DEFAULT_MAX_REQUEST_BYTES
-                : builder.maxRequestBytes;
-        if (maxRequestBytes < 1) {
-            throw new IllegalArgumentException("maxRequestBytes must be positive");
-        }
-        int maxBufferedResponseBytes = builder.maxBufferedResponseBytes == null
-                ? DEFAULT_MAX_BUFFERED_RESPONSE_BYTES
-                : builder.maxBufferedResponseBytes;
-        if (maxBufferedResponseBytes < 1) {
-            throw new IllegalArgumentException("maxBufferedResponseBytes must be positive");
-        }
-        this.maxStreamEventBytes = builder.maxStreamEventBytes == null
-                ? DEFAULT_MAX_STREAM_EVENT_BYTES
-                : builder.maxStreamEventBytes;
-        if (this.maxStreamEventBytes < 1) {
-            throw new IllegalArgumentException("maxStreamEventBytes must be positive");
-        }
+        Duration timeout = AiClientConfiguration.positiveDuration(builder.timeout, DEFAULT_TIMEOUT, "timeout");
+        int maxRequestBytes = AiClientConfiguration.positiveInt(
+                builder.maxRequestBytes, DEFAULT_MAX_REQUEST_BYTES, "maxRequestBytes");
+        int maxBufferedResponseBytes = AiClientConfiguration.positiveInt(
+                builder.maxBufferedResponseBytes, DEFAULT_MAX_BUFFERED_RESPONSE_BYTES, "maxBufferedResponseBytes");
+        this.maxStreamEventBytes = AiClientConfiguration.positiveInt(
+                builder.maxStreamEventBytes, DEFAULT_MAX_STREAM_EVENT_BYTES, "maxStreamEventBytes");
         this.bufferedResponseHandler = AiResponseBodyHandlers.limitedString(maxBufferedResponseBytes);
         this.streamingResponseHandler = AiResponseBodyHandlers.streaming(maxBufferedResponseBytes);
         this.requestFactory = new AiHttpRequestFactory(apiKey, baseUri, timeout, maxRequestBytes);
         this.providerAdapter = AiClientConfiguration.providerAdapter(
                 builder.provider == null ? providerPreset.provider() : builder.provider);
+        this.circuitBreaker = AiCircuitBreaker.configured(builder.circuitBreakerPolicy);
         this.concurrencyLimiter = AiConcurrencyLimiter.configured(builder.maxConcurrentCalls, builder.maxQueuedCalls);
         RetryPolicy retryPolicy = builder.retryPolicy == null ? RetryPolicy.none() : builder.retryPolicy;
         this.eventListener = builder.eventListener == null ? AiEventListener.NOOP : builder.eventListener;
@@ -163,8 +141,10 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         try (AiLogicalCall call = AiLogicalCall.start(
                         eventListener, "embeddings", false, "Embedding request");
                 AiCallControl control = call.control(AiCallControl.start(options));
+                AiCircuitBreaker.Permit circuitPermit = call.protect(circuitBreaker);
                 AiConcurrencyLimiter.Permit ignored = call.acquire(concurrencyLimiter)) {
             control.throwIfStopped("Embedding request");
+            circuitPermit.ensureAdmitted();
             ProviderRequestSpec providerRequest = providerAdapter.embeddingRequest(request, defaultEmbeddingModel);
             HttpRequest httpRequest = requestFactory.create(providerRequest);
 
@@ -175,7 +155,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     false,
-                    providerRequest.body()), bufferedResponseHandler, control);
+                    providerRequest.body()), bufferedResponseHandler, control, circuitPermit);
             HttpResponse<String> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 checkCallControl(
@@ -233,8 +213,10 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         try (AiLogicalCall call = AiLogicalCall.start(
                         eventListener, "chat", false, "Chat request");
                 AiCallControl control = call.control(AiCallControl.start(options));
+                AiCircuitBreaker.Permit circuitPermit = call.protect(circuitBreaker);
                 AiConcurrencyLimiter.Permit ignored = call.acquire(concurrencyLimiter)) {
             control.throwIfStopped("Chat request");
+            circuitPermit.ensureAdmitted();
             ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, false);
             HttpRequest httpRequest = requestFactory.create(providerRequest);
 
@@ -245,7 +227,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    providerRequest.body()), bufferedResponseHandler, control);
+                    providerRequest.body()), bufferedResponseHandler, control, circuitPermit);
             HttpResponse<String> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 checkCallControl(control, "Chat request", providerRequest, result, response.statusCode());
@@ -319,12 +301,15 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         AiLogicalCall call = AiLogicalCall.start(
                 eventListener, "chat.stream", true, "Streaming chat request");
         AiCallControl control = call.control(AiCallControl.start(options));
+        AiCircuitBreaker.Permit circuitPermit = null;
         AiConcurrencyLimiter.Permit permit = null;
         boolean lifetimeTransferred = false;
         InputStream controlledBody = null;
         try {
+            circuitPermit = call.protect(circuitBreaker);
             permit = call.acquire(concurrencyLimiter);
             control.throwIfStopped("Streaming chat request");
+            circuitPermit.ensureAdmitted();
             ProviderRequestSpec providerRequest = providerAdapter.chatRequest(request, defaultModel, true);
             HttpRequest httpRequest = requestFactory.create(providerRequest);
 
@@ -335,7 +320,9 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    providerRequest.body()), streamingResponseHandler, control);
+                    providerRequest.body()), streamingResponseHandler, control, circuitPermit);
+            circuitPermit.close();
+            circuitPermit = null;
             HttpResponse<InputStream> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 String errorBody;
@@ -411,6 +398,9 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         } finally {
             if (!lifetimeTransferred) {
                 closeQuietly(controlledBody);
+                if (circuitPermit != null) {
+                    circuitPermit.close();
+                }
                 if (permit != null) {
                     permit.close();
                 }
@@ -432,8 +422,10 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         try (AiLogicalCall call = AiLogicalCall.start(
                         eventListener, "response", false, "Response request");
                 AiCallControl control = call.control(AiCallControl.start(options));
+                AiCircuitBreaker.Permit circuitPermit = call.protect(circuitBreaker);
                 AiConcurrencyLimiter.Permit ignored = call.acquire(concurrencyLimiter)) {
             control.throwIfStopped("Response request");
+            circuitPermit.ensureAdmitted();
             ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, false);
             HttpRequest httpRequest = requestFactory.create(providerRequest);
 
@@ -444,7 +436,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    providerRequest.body()), bufferedResponseHandler, control);
+                    providerRequest.body()), bufferedResponseHandler, control, circuitPermit);
             HttpResponse<String> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 checkCallControl(
@@ -519,12 +511,15 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         AiLogicalCall call = AiLogicalCall.start(
                 eventListener, "response.stream", true, "Streaming response request");
         AiCallControl control = call.control(AiCallControl.start(options));
+        AiCircuitBreaker.Permit circuitPermit = null;
         AiConcurrencyLimiter.Permit permit = null;
         boolean lifetimeTransferred = false;
         InputStream controlledBody = null;
         try {
+            circuitPermit = call.protect(circuitBreaker);
             permit = call.acquire(concurrencyLimiter);
             control.throwIfStopped("Streaming response request");
+            circuitPermit.ensureAdmitted();
             ProviderRequestSpec providerRequest = providerAdapter.responseRequest(request, defaultModel, true);
             HttpRequest httpRequest = requestFactory.create(providerRequest);
 
@@ -535,7 +530,9 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     providerRequest.model(),
                     providerRequest.path(),
                     providerRequest.stream(),
-                    providerRequest.body()), streamingResponseHandler, control);
+                    providerRequest.body()), streamingResponseHandler, control, circuitPermit);
+            circuitPermit.close();
+            circuitPermit = null;
             HttpResponse<InputStream> response = result.response();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 String errorBody;
@@ -611,6 +608,9 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         } finally {
             if (!lifetimeTransferred) {
                 closeQuietly(controlledBody);
+                if (circuitPermit != null) {
+                    circuitPermit.close();
+                }
                 if (permit != null) {
                     permit.close();
                 }
@@ -737,6 +737,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         private String defaultEmbeddingModel;
         private Duration timeout;
         private RetryPolicy retryPolicy;
+        private CircuitBreakerPolicy circuitBreakerPolicy;
         private AiEventListener eventListener;
         private AiPayloadDiagnosticsListener payloadDiagnosticsListener;
         private AiRedactionPolicy redactionPolicy;
@@ -850,6 +851,19 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
          */
         public Builder retryPolicy(RetryPolicy retryPolicy) {
             this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy must not be null");
+            return this;
+        }
+
+        /**
+         * Enables a per-client circuit breaker for sustained provider outages.
+         * Omission preserves the existing behavior without circuit state.
+         *
+         * @param circuitBreakerPolicy circuit breaker settings
+         * @return this builder
+         */
+        public Builder circuitBreakerPolicy(CircuitBreakerPolicy circuitBreakerPolicy) {
+            this.circuitBreakerPolicy = Objects.requireNonNull(
+                    circuitBreakerPolicy, "circuitBreakerPolicy must not be null");
             return this;
         }
 

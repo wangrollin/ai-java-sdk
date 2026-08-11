@@ -89,6 +89,11 @@ public class AiSdkProperties {
     private Retry retry = new Retry();
 
     /**
+     * Optional circuit breaker for sustained provider outages.
+     */
+    private CircuitBreaker circuitBreaker = new CircuitBreaker();
+
+    /**
      * Additional named clients with fully independent provider configuration.
      *
      * <p>Named clients deliberately do not inherit credentials, endpoints, models,
@@ -201,6 +206,14 @@ public class AiSdkProperties {
         this.retry = retry == null ? new Retry() : retry;
     }
 
+    public CircuitBreaker getCircuitBreaker() {
+        return circuitBreaker;
+    }
+
+    public void setCircuitBreaker(CircuitBreaker circuitBreaker) {
+        this.circuitBreaker = circuitBreaker == null ? new CircuitBreaker() : circuitBreaker;
+    }
+
     public Map<String, Client> getClients() {
         return clients;
     }
@@ -298,6 +311,9 @@ public class AiSdkProperties {
 
         /** Retry policy used only by this named client. */
         private Retry retry = new Retry();
+
+        /** Circuit breaker used only by this named client. */
+        private CircuitBreaker circuitBreaker = new CircuitBreaker();
 
         public String getApiKey() {
             return apiKey;
@@ -403,6 +419,14 @@ public class AiSdkProperties {
             this.retry = retry == null ? new Retry() : retry;
         }
 
+        public CircuitBreaker getCircuitBreaker() {
+            return circuitBreaker;
+        }
+
+        public void setCircuitBreaker(CircuitBreaker circuitBreaker) {
+            this.circuitBreaker = circuitBreaker == null ? new CircuitBreaker() : circuitBreaker;
+        }
+
         String requireApiKey(String prefix) {
             return requireText(apiKey, prefix + ".api-key");
         }
@@ -441,6 +465,56 @@ public class AiSdkProperties {
                 throw new IllegalStateException(prefix + ".provider-preset must not be null");
             }
             return providerPreset;
+        }
+    }
+
+    /**
+     * Circuit breaker binding properties. The breaker remains disabled unless
+     * explicitly enabled, preserving the core client's compatibility default.
+     */
+    public static class CircuitBreaker {
+        /** Whether this client should reject calls during sustained outages. */
+        private boolean enabled;
+
+        /** Consecutive terminal failures required to open the circuit. */
+        private int failureThreshold = 5;
+
+        /** Cooldown before exactly one half-open recovery probe is allowed. */
+        private Duration openDuration = Duration.ofSeconds(30);
+
+        /** Optional failure statuses; omission uses the core policy defaults. */
+        private Set<Integer> failureStatusCodes;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getFailureThreshold() {
+            return failureThreshold;
+        }
+
+        public void setFailureThreshold(int failureThreshold) {
+            this.failureThreshold = failureThreshold;
+        }
+
+        public Duration getOpenDuration() {
+            return openDuration;
+        }
+
+        public void setOpenDuration(Duration openDuration) {
+            this.openDuration = openDuration;
+        }
+
+        public Set<Integer> getFailureStatusCodes() {
+            return failureStatusCodes;
+        }
+
+        public void setFailureStatusCodes(Set<Integer> failureStatusCodes) {
+            this.failureStatusCodes = failureStatusCodes;
         }
     }
 

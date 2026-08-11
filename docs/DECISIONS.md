@@ -674,3 +674,30 @@ Implications:
   bounded-tag counter, and OpenTelemetry emits an instantaneous error span. None expose live token
   levels, capacity, model, URL, path, payload content, or a named-client dimension.
 - This unreleased observability work changes no coordinate, version, tag, or Release.
+
+## 2026-08-11 - Break Sustained Outages Per Client After Retry Completion
+
+Decision: Add an optional consecutive-failure circuit breaker owned by each `AiClient`. Evaluate one
+final HTTP or transport outcome after retries, reject open calls before transport, and admit exactly
+one recovery probe after a monotonic cooldown.
+
+Context:
+
+- Attempt limits and retry budgets bound amplification but still permit every logical call's first
+  attempt during a sustained provider outage.
+- Counting individual retry attempts would open faster for clients with more aggressive retry policy
+  even when the application-visible failure rate is identical.
+- A background scheduler or global registry would add lifecycle and identity concerns that do not
+  belong in a small provider-neutral client.
+
+Implications:
+
+- Omission preserves existing behavior. Configured final statuses and terminal transport failures
+  advance one shared per-client sequence; other provider responses reset it, while cancellation,
+  deadline, parsing, and local boundary failures remain neutral.
+- Open calls throw metadata-safe `AiCircuitOpenException` with `CIRCUIT_OPEN`, emit no attempt or
+  payload diagnostic, and revalidate admission after any concurrency wait.
+- One half-open call probes recovery. Generation tracking prevents older concurrent results from
+  overwriting a newer open or closed state, and an unused probe reservation becomes eligible again.
+- Default and named Spring clients own independent state. The breaker is process-local, shares state
+  across a client's operations, and changes no coordinate, version, tag, or Release.

@@ -15,27 +15,25 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M14 - Retry Budget Exhaustion Telemetry
+Name: M15 - Per-Client Circuit Breakers
 
-Status: completed (2026-08-10)
+Status: completed (2026-08-11)
 
 Goal:
 
-- Make locally suppressed retries observable without exporting mutable retry-token state.
-- Distinguish budget exhaustion from ordinary attempt-limit termination for both status and transport
-  failures.
-- Keep signals bounded and safe across logging, metrics, and tracing integrations.
+- Suppress first attempts during sustained outages while preserving circuit-free defaults.
+- Count final logical transport outcomes after retry handling and allow only one recovery probe.
+- Keep mutable state local to each Core or Spring Boot client.
 
 Completion criteria:
 
-- A retryable status or transport failure emits exactly one exhaustion event when the configured
-  budget denies another attempt; reaching the policy attempt limit does not emit it.
-- Event fields are limited to operation, stream flag, failed attempt, and optional HTTP status; no
-  client, model, URL, path, capacity, remaining-token, request, or response data is exposed.
-- Logging, in-memory metrics, Micrometer, and OpenTelemetry translate the event into an instantaneous
-  signal without a live gauge or named-client dimension.
-- Focused deterministic tests and normal compile, package, and Javadoc verification pass without
-  coordinate, version, tag, or Release work.
+- A configured consecutive threshold counts terminal transport failures and selected final statuses,
+  while other provider responses reset the sequence and local failures remain neutral.
+- Open and competing half-open calls fail with a typed local exception before payload diagnostics or
+  transport; one probe after a monotonic cooldown closes or reopens the circuit.
+- Default and named Spring Boot clients bind independent policies and own independent runtime state.
+- Main-source compilation and static review confirm the bounded state transitions and no coordinate,
+  version, tag, or Release work is included; tests are intentionally outside this requested iteration.
 
 ## M2 Audit Result
 
@@ -47,6 +45,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-11: Added optional per-client circuit breakers across Chat, Responses, and Embeddings.
+  Final configured statuses and transport failures drive a consecutive threshold; open circuits
+  reject locally, and a single monotonic half-open probe controls recovery without shared global state.
 - 2026-08-10: Added a metadata-safe event for retries suppressed specifically by budget exhaustion.
   Logging, in-memory snapshots, Micrometer, and OpenTelemetry expose bounded event/count signals
   without live token state, capacity, model, endpoint, payload, or named-client dimensions.
@@ -195,6 +196,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
   active-call limits and provider-side quotas, especially across multiple application instances.
 - Retry-budget exhaustion telemetry is cumulative and event-based; it intentionally does not expose
   remaining tokens or distinguish named clients that share one listener.
+- Circuit breakers are process-local and shared across operations on one client. They do not
+  coordinate application instances, and a failing provider capability can temporarily protect the
+  client's other capabilities until the single recovery probe succeeds.
 - Documentation can drift from implementation unless examples and verification commands remain part of normal Maven checks.
 - JUnit snippets in the testing guide are documentation rather than compiled test sources; the
   framework-neutral example and focused `FakeAiClientTest` coverage must remain aligned with them.
@@ -220,8 +224,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
-3. Evaluate a bounded per-client circuit breaker for sustained outages, using exhaustion telemetry
-   as evidence before suppressing first attempts or adding probe state.
+3. Evaluate metadata-safe circuit transition telemetry before exposing any live breaker-state API or
+   named-client dimension.
 
 ## Long-Term Goal Review
 
