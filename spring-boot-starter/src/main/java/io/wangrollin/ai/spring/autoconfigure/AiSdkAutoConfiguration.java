@@ -58,6 +58,7 @@ public class AiSdkAutoConfiguration {
                 .maxRequestBytes(properties.getMaxRequestBytes())
                 .maxBufferedResponseBytes(properties.getMaxBufferedResponseBytes())
                 .maxStreamEventBytes(properties.getMaxStreamEventBytes())
+                .maxOutputBytes(properties.getMaxOutputBytes())
                 .retryPolicy(retryPolicy(properties.getRetry()));
 
         eventListener.ifAvailable(builder::eventListener);
@@ -129,6 +130,7 @@ public class AiSdkAutoConfiguration {
                 .maxRequestBytes(properties.getMaxRequestBytes())
                 .maxBufferedResponseBytes(properties.getMaxBufferedResponseBytes())
                 .maxStreamEventBytes(properties.getMaxStreamEventBytes())
+                .maxOutputBytes(properties.getMaxOutputBytes())
                 .retryPolicy(retryPolicy(properties.getRetry()));
 
         eventListener.ifAvailable(builder::eventListener);

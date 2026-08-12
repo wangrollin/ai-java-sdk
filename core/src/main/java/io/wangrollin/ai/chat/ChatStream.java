@@ -1,6 +1,7 @@
 package io.wangrollin.ai.chat;
 
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.internal.control.AiOutputLimit;
 import io.wangrollin.ai.internal.sse.SseEventReader;
 
 import java.io.IOException;
@@ -22,6 +23,7 @@ public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
     private final SseEventReader reader;
     private final BiFunction<String, String, ChatDelta> deltaParser;
     private final Consumer<AiException> failureListener;
+    private final AiOutputLimit outputLimit;
     private boolean closed;
 
     /**
@@ -80,11 +82,32 @@ public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
             BiFunction<String, String, ChatDelta> deltaParser,
             Consumer<AiException> failureListener,
             int maxEventBytes) {
+        this(inputStream, deltaParser, failureListener, maxEventBytes, 0);
+    }
+
+    /**
+     * Creates a stream that rejects both oversized individual SSE events and
+     * optionally oversized cumulative generated output. A non-positive output
+     * limit preserves the historical unlimited-output behavior.
+     *
+     * @param inputStream raw server-sent event response body
+     * @param deltaParser parser for each completed SSE event
+     * @param failureListener callback for stream read or parse failures
+     * @param maxEventBytes positive per-event byte limit
+     * @param maxOutputBytes optional cumulative output byte limit; non-positive disables it
+     */
+    public ChatStream(
+            InputStream inputStream,
+            BiFunction<String, String, ChatDelta> deltaParser,
+            Consumer<AiException> failureListener,
+            int maxEventBytes,
+            long maxOutputBytes) {
         this.reader = new SseEventReader(
                 Objects.requireNonNull(inputStream, "inputStream must not be null"),
                 maxEventBytes);
         this.deltaParser = Objects.requireNonNull(deltaParser, "deltaParser must not be null");
         this.failureListener = Objects.requireNonNull(failureListener, "failureListener must not be null");
+        this.outputLimit = maxOutputBytes < 1 ? null : AiOutputLimit.of(maxOutputBytes);
     }
 
     /**
@@ -154,6 +177,9 @@ public final class ChatStream implements AutoCloseable, Iterable<ChatDelta> {
                     return null;
                 }
                 if (delta != null) {
+                    if (outputLimit != null) {
+                        outputLimit.count(delta);
+                    }
                     return delta;
                 }
             }

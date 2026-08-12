@@ -15,25 +15,25 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M15 - Per-Client Circuit Breakers
+Name: M16 - Bounded Generated Output
 
-Status: completed (2026-08-11)
+Status: completed (2026-08-12)
 
 Goal:
 
-- Suppress first attempts during sustained outages while preserving circuit-free defaults.
-- Count final logical transport outcomes after retry handling and allow only one recovery probe.
-- Keep mutable state local to each Core or Spring Boot client.
+- Bound cumulative successful model output for one logical Chat or Responses call.
+- Apply the same content-safe limit to synchronous results and lazy streams.
+- Keep provider raw-body limits separate from application-visible output limits.
 
 Completion criteria:
 
-- A configured consecutive threshold counts terminal transport failures and selected final statuses,
-  while other provider responses reset the sequence and local failures remain neutral.
-- Open and competing half-open calls fail with a typed local exception before payload diagnostics or
-  transport; one probe after a monotonic cooldown closes or reopens the circuit.
-- Default and named Spring Boot clients bind independent policies and own independent runtime state.
-- Main-source compilation and static review confirm the bounded state transitions and no coordinate,
-  version, tag, or Release work is included; tests are intentionally outside this requested iteration.
+- Chat and Responses synchronous results count generated text and tool-call arguments after parsing,
+  while provider error bodies remain governed by the existing buffered-body limit.
+- Chat and Responses streams count returned deltas cumulatively across events and close through the
+  existing stream failure path when the limit is exceeded.
+- Failures use a typed exception exposing only configured and observed byte counts.
+- Core and Spring Boot default and named clients configure independent `max-output-bytes` values
+  without coordinate, version, tag, or Release work.
 
 ## M2 Audit Result
 
@@ -45,6 +45,10 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-12: Added a configurable 16 MiB default ceiling for cumulative generated Chat and
+  Responses output. Synchronous results and lazy streams count application-visible UTF-8 text and
+  tool-argument bytes without retaining content; overflow raises a metadata-only typed failure, and
+  default and named Spring clients configure the boundary independently.
 - 2026-08-11: Added optional per-client circuit breakers across Chat, Responses, and Embeddings.
   Final configured statuses and transport failures drive a consecutive threshold; open circuits
   reject locally, and a single monotonic half-open probe controls recovery without shared global state.

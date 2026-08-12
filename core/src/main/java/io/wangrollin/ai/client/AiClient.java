@@ -18,6 +18,7 @@ import io.wangrollin.ai.internal.control.AiCircuitBreaker;
 import io.wangrollin.ai.internal.control.AiConcurrencyLimiter;
 import io.wangrollin.ai.internal.control.AiControlledInputStream;
 import io.wangrollin.ai.internal.control.AiLogicalCall;
+import io.wangrollin.ai.internal.control.AiOutputLimit;
 import io.wangrollin.ai.internal.http.AiHttpExecutor;
 import io.wangrollin.ai.internal.http.AiHttpRequestFactory;
 import io.wangrollin.ai.internal.http.AiHttpRequestSpec;
@@ -66,6 +67,9 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     /** Default maximum field bytes accepted in one server-sent event. */
     public static final int DEFAULT_MAX_STREAM_EVENT_BYTES = SseEventReader.DEFAULT_MAX_EVENT_BYTES;
 
+    /** Default maximum cumulative generated output size for one logical call. */
+    public static final int DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+
     private final String defaultModel;
     private final String defaultEmbeddingModel;
     private final AiProviderAdapter providerAdapter;
@@ -75,6 +79,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
     private final AiConcurrencyLimiter concurrencyLimiter;
     private final AiEventListener eventListener;
     private final int maxStreamEventBytes;
+    private final int maxOutputBytes;
     private final HttpResponse.BodyHandler<String> bufferedResponseHandler;
     private final HttpResponse.BodyHandler<InputStream> streamingResponseHandler;
 
@@ -93,6 +98,8 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                 builder.maxBufferedResponseBytes, DEFAULT_MAX_BUFFERED_RESPONSE_BYTES, "maxBufferedResponseBytes");
         this.maxStreamEventBytes = AiClientConfiguration.positiveInt(
                 builder.maxStreamEventBytes, DEFAULT_MAX_STREAM_EVENT_BYTES, "maxStreamEventBytes");
+        this.maxOutputBytes = AiClientConfiguration.positiveInt(
+                builder.maxOutputBytes, DEFAULT_MAX_OUTPUT_BYTES, "maxOutputBytes");
         this.bufferedResponseHandler = AiResponseBodyHandlers.limitedString(maxBufferedResponseBytes);
         this.streamingResponseHandler = AiResponseBodyHandlers.streaming(maxBufferedResponseBytes);
         this.requestFactory = new AiHttpRequestFactory(apiKey, baseUri, timeout, maxRequestBytes);
@@ -261,6 +268,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                         response.statusCode(),
                         response.body());
                 ChatResponse chatResponse = providerAdapter.parseChatResponse(response.body());
+                ensureOutputWithinLimit(chatResponse);
                 control.throwIfStopped("Chat request");
                 httpExecutor.emitSuccess(
                         providerRequest.operation(),
@@ -389,7 +397,8 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     controlledBody,
                     (event, data) -> providerAdapter.parseChatStreamDelta(event, data),
                     failureListener,
-                    maxStreamEventBytes);
+                    maxStreamEventBytes,
+                    maxOutputBytes);
             lifetimeTransferred = true;
             return stream;
         } catch (RuntimeException failure) {
@@ -471,6 +480,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                         response.statusCode(),
                         response.body());
                 ResponseResult responseResult = providerAdapter.parseResponseResult(response.body());
+                ensureOutputWithinLimit(responseResult);
                 control.throwIfStopped("Response request");
                 httpExecutor.emitSuccess(
                         providerRequest.operation(),
@@ -599,7 +609,8 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
                     controlledBody,
                     providerAdapter::parseResponseStreamDelta,
                     failureListener,
-                    maxStreamEventBytes);
+                    maxStreamEventBytes,
+                    maxOutputBytes);
             lifetimeTransferred = true;
             return stream;
         } catch (RuntimeException failure) {
@@ -727,6 +738,16 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         return responseModel == null ? requestModel : responseModel;
     }
 
+    private void ensureOutputWithinLimit(ChatResponse response) {
+        AiOutputLimit limit = AiOutputLimit.of(maxOutputBytes);
+        limit.count(response);
+    }
+
+    private void ensureOutputWithinLimit(ResponseResult result) {
+        AiOutputLimit limit = AiOutputLimit.of(maxOutputBytes);
+        limit.count(result);
+    }
+
     /**
      * Builder for {@link AiClient}.
      */
@@ -747,39 +768,25 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         private Integer maxRequestBytes;
         private Integer maxBufferedResponseBytes;
         private Integer maxStreamEventBytes;
+        private Integer maxOutputBytes;
         private Integer maxConcurrentCalls;
         private Integer maxQueuedCalls;
 
         private Builder() {}
 
-        /**
-         * Sets the provider API key used by the selected protocol's authentication headers.
-         *
-         * @param apiKey API key value; do not commit real keys to source control
-         * @return this builder
-         */
+        /** Sets the provider API key used by the selected protocol. */
         public Builder apiKey(String apiKey) {
             this.apiKey = apiKey;
             return this;
         }
 
-        /**
-         * Sets the provider base URL.
-         *
-         * @param baseUrl provider base URL, with or without a trailing slash
-         * @return this builder
-         */
+        /** Sets the provider base URL, with or without a trailing slash. */
         public Builder baseUrl(String baseUrl) {
             this.baseUrl = baseUrl;
             return this;
         }
 
-        /**
-         * Sets the model used when a request does not provide its own model.
-         *
-         * @param defaultModel provider model name
-         * @return this builder
-         */
+        /** Sets the model used when a request does not provide its own model. */
         public Builder defaultModel(String defaultModel) {
             this.defaultModel = defaultModel;
             return this;
@@ -832,23 +839,13 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
             return this;
         }
 
-        /**
-         * Sets the HTTP connection and request timeout.
-         *
-         * @param timeout positive timeout duration
-         * @return this builder
-         */
+        /** Sets the HTTP connection and request timeout. */
         public Builder timeout(Duration timeout) {
             this.timeout = timeout;
             return this;
         }
 
-        /**
-         * Sets retry behavior for transient response statuses and send failures.
-         *
-         * @param retryPolicy retry policy to use
-         * @return this builder
-         */
+        /** Sets retry behavior for transient response statuses and send failures. */
         public Builder retryPolicy(RetryPolicy retryPolicy) {
             this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy must not be null");
             return this;
@@ -867,13 +864,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
             return this;
         }
 
-        /**
-         * Limits the serialized UTF-8 JSON body before it is copied into a
-         * transport publisher or sent to the provider.
-         *
-         * @param maxRequestBytes positive byte limit
-         * @return this builder
-         */
+        /** Limits serialized UTF-8 JSON bytes before transport publication. */
         public Builder maxRequestBytes(int maxRequestBytes) {
             this.maxRequestBytes = maxRequestBytes;
             return this;
@@ -901,6 +892,20 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
          */
         public Builder maxStreamEventBytes(int maxStreamEventBytes) {
             this.maxStreamEventBytes = maxStreamEventBytes;
+            return this;
+        }
+
+        /**
+         * Limits cumulative generated text and tool-argument bytes for one
+         * successful Chat or Responses logical call. Buffered body limits still
+         * protect raw provider JSON; this limit bounds application-visible
+         * output after provider parsing, including long event streams.
+         *
+         * @param maxOutputBytes positive cumulative output byte limit
+         * @return this builder
+         */
+        public Builder maxOutputBytes(int maxOutputBytes) {
+            this.maxOutputBytes = maxOutputBytes;
             return this;
         }
 
@@ -960,12 +965,7 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
             return this;
         }
 
-        /**
-         * Sets the redaction policy used before opt-in payload diagnostics are emitted.
-         *
-         * @param redactionPolicy redaction policy to apply
-         * @return this builder
-         */
+        /** Sets the redaction policy used before opt-in payload diagnostics. */
         public Builder redactionPolicy(AiRedactionPolicy redactionPolicy) {
             this.redactionPolicy = Objects.requireNonNull(redactionPolicy, "redactionPolicy must not be null");
             return this;

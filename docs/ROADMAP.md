@@ -352,6 +352,27 @@ Outcome:
 - Spring Boot default and named clients own independent policies and runtime state without coordinate,
   version, tag, or Release changes.
 
+## M16 - Bounded Generated Output
+
+Status: completed (2026-08-12)
+
+Intent:
+
+- Bound cumulative successful Chat and Responses output in addition to raw provider response bodies.
+- Protect long-running streams from unbounded application-visible text or tool-argument growth while
+  keeping legitimate multi-event streams incremental.
+- Preserve content-safe failure reporting and independent per-client configuration.
+
+Outcome:
+
+- `AiClient.Builder.maxOutputBytes(...)` applies a 16 MiB default to generated text and tool-call
+  argument bytes for synchronous Chat and Responses results.
+- Chat and Responses streams count returned deltas cumulatively across SSE events and fail with
+  `AiOutputTooLargeException` through the existing stream cleanup and telemetry path.
+- The typed exception exposes only configured and observed byte counts, never generated content.
+- Spring Boot default and named clients bind independent `max-output-bytes` settings without
+  coordinate, version, tag, or Release changes.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration

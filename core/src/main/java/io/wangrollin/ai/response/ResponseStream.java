@@ -1,6 +1,7 @@
 package io.wangrollin.ai.response;
 
 import io.wangrollin.ai.error.AiException;
+import io.wangrollin.ai.internal.control.AiOutputLimit;
 import io.wangrollin.ai.internal.sse.SseEventReader;
 
 import java.io.IOException;
@@ -18,6 +19,7 @@ public final class ResponseStream implements AutoCloseable, Iterable<ResponseDel
     private final SseEventReader reader;
     private final Function<String, ResponseDelta> deltaParser;
     private final Consumer<AiException> failureListener;
+    private final AiOutputLimit outputLimit;
     private boolean closed;
 
     public ResponseStream(InputStream inputStream, Function<String, ResponseDelta> deltaParser) {
@@ -45,11 +47,32 @@ public final class ResponseStream implements AutoCloseable, Iterable<ResponseDel
             Function<String, ResponseDelta> deltaParser,
             Consumer<AiException> failureListener,
             int maxEventBytes) {
+        this(inputStream, deltaParser, failureListener, maxEventBytes, 0);
+    }
+
+    /**
+     * Creates a response stream with an event ceiling and an optional
+     * cumulative generated-output ceiling. A non-positive output limit keeps
+     * output unlimited for direct stream construction and existing clients.
+     *
+     * @param inputStream raw server-sent event response body
+     * @param deltaParser parser for each completed event data value
+     * @param failureListener callback for stream read or parse failures
+     * @param maxEventBytes positive per-event byte limit
+     * @param maxOutputBytes optional cumulative output byte limit; non-positive disables it
+     */
+    public ResponseStream(
+            InputStream inputStream,
+            Function<String, ResponseDelta> deltaParser,
+            Consumer<AiException> failureListener,
+            int maxEventBytes,
+            long maxOutputBytes) {
         this.reader = new SseEventReader(
                 Objects.requireNonNull(inputStream, "inputStream must not be null"),
                 maxEventBytes);
         this.deltaParser = Objects.requireNonNull(deltaParser, "deltaParser must not be null");
         this.failureListener = Objects.requireNonNull(failureListener, "failureListener must not be null");
+        this.outputLimit = maxOutputBytes < 1 ? null : AiOutputLimit.of(maxOutputBytes);
     }
 
     @Override
@@ -120,6 +143,9 @@ public final class ResponseStream implements AutoCloseable, Iterable<ResponseDel
                     return null;
                 }
                 if (!delta.text().isEmpty() || !delta.toolCalls().isEmpty()) {
+                    if (outputLimit != null) {
+                        outputLimit.count(delta);
+                    }
                     return delta;
                 }
             }

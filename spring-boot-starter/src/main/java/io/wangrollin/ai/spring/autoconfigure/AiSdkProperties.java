@@ -72,6 +72,11 @@ public class AiSdkProperties {
     private int maxStreamEventBytes = AiClient.DEFAULT_MAX_STREAM_EVENT_BYTES;
 
     /**
+     * Maximum cumulative generated text and tool-argument bytes for one call.
+     */
+    private int maxOutputBytes = AiClient.DEFAULT_MAX_OUTPUT_BYTES;
+
+    /**
      * Optional maximum number of logical calls active on the default client.
      * A missing value preserves unbounded concurrency.
      */
@@ -180,6 +185,14 @@ public class AiSdkProperties {
 
     public void setMaxStreamEventBytes(int maxStreamEventBytes) {
         this.maxStreamEventBytes = maxStreamEventBytes;
+    }
+
+    public int getMaxOutputBytes() {
+        return maxOutputBytes;
+    }
+
+    public void setMaxOutputBytes(int maxOutputBytes) {
+        this.maxOutputBytes = maxOutputBytes;
     }
 
     public Integer getMaxConcurrentCalls() {
@@ -303,6 +316,9 @@ public class AiSdkProperties {
         /** Maximum field bytes accepted in one stream event for this named client. */
         private int maxStreamEventBytes = AiClient.DEFAULT_MAX_STREAM_EVENT_BYTES;
 
+        /** Maximum cumulative generated output bytes for this named client. */
+        private int maxOutputBytes = AiClient.DEFAULT_MAX_OUTPUT_BYTES;
+
         /** Optional active-call limit used only by this named client. */
         private Integer maxConcurrentCalls;
 
@@ -393,6 +409,14 @@ public class AiSdkProperties {
 
         public void setMaxStreamEventBytes(int maxStreamEventBytes) {
             this.maxStreamEventBytes = maxStreamEventBytes;
+        }
+
+        public int getMaxOutputBytes() {
+            return maxOutputBytes;
+        }
+
+        public void setMaxOutputBytes(int maxOutputBytes) {
+            this.maxOutputBytes = maxOutputBytes;
         }
 
         public Integer getMaxConcurrentCalls() {
