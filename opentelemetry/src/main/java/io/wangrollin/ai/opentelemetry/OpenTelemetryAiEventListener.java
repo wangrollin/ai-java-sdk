@@ -7,6 +7,8 @@ import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
 import io.wangrollin.ai.event.AiCallEvent;
 import io.wangrollin.ai.event.AiCallOutcome;
+import io.wangrollin.ai.event.AiCircuitBreakerEvent;
+import io.wangrollin.ai.event.AiCircuitBreakerTransitionReason;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
@@ -45,6 +47,9 @@ public final class OpenTelemetryAiEventListener implements AiEventListener {
     private static final String ATTRIBUTE_OUTCOME = "ai.outcome";
     private static final String ATTRIBUTE_QUEUED = "ai.queued";
     private static final String ATTRIBUTE_QUEUE_DURATION_MS = "ai.queue.duration_ms";
+    private static final String ATTRIBUTE_CIRCUIT_PREVIOUS_STATE = "ai.circuit_breaker.previous_state";
+    private static final String ATTRIBUTE_CIRCUIT_CURRENT_STATE = "ai.circuit_breaker.current_state";
+    private static final String ATTRIBUTE_CIRCUIT_TRANSITION_REASON = "ai.circuit_breaker.transition_reason";
 
     private final Tracer tracer;
 
@@ -177,6 +182,30 @@ public final class OpenTelemetryAiEventListener implements AiEventListener {
             // Exhaustion makes the retryable attempt terminal, so mark this
             // pressure signal as an error without recording provider details.
             span.setStatus(StatusCode.ERROR);
+        } finally {
+            span.end(epochNanos, TimeUnit.NANOSECONDS);
+        }
+    }
+
+    @Override
+    public void circuitBreakerStateChanged(AiCircuitBreakerEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        long epochNanos = currentEpochNanos();
+        Span span = tracer.spanBuilder("ai.sdk.circuit.breaker.transition")
+                .setStartTimestamp(epochNanos, TimeUnit.NANOSECONDS)
+                .setAttribute(ATTRIBUTE_CIRCUIT_PREVIOUS_STATE, event.previousState().name())
+                .setAttribute(ATTRIBUTE_CIRCUIT_CURRENT_STATE, event.currentState().name())
+                .setAttribute(ATTRIBUTE_CIRCUIT_TRANSITION_REASON, event.reason().name())
+                .startSpan();
+        try {
+            if (event.reason() == AiCircuitBreakerTransitionReason.FAILURE_THRESHOLD_REACHED
+                    || event.reason() == AiCircuitBreakerTransitionReason.RECOVERY_PROBE_FAILED) {
+                span.setStatus(StatusCode.ERROR);
+            } else if (event.reason() == AiCircuitBreakerTransitionReason.RECOVERY_PROBE_SUCCEEDED) {
+                span.setStatus(StatusCode.OK);
+            }
+            // Probe start and abandonment are neutral control transitions, so
+            // their instantaneous spans intentionally retain UNSET status.
         } finally {
             span.end(epochNanos, TimeUnit.NANOSECONDS);
         }

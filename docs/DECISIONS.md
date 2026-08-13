@@ -701,3 +701,29 @@ Implications:
   overwriting a newer open or closed state, and an unused probe reservation becomes eligible again.
 - Default and named Spring clients own independent state. The breaker is process-local, shares state
   across a client's operations, and changes no coordinate, version, tag, or Release.
+
+## 2026-08-13 - Observe Circuit Breaker State Transitions Without Live State
+
+Decision: Emit an enum-only lifecycle event for each circuit state transition and translate it into
+logs, cumulative counters, and instantaneous trace spans. Do not add a state accessor or live gauge.
+
+Context:
+
+- A `CIRCUIT_OPEN` call outcome proves local rejection but does not identify when a breaker first
+  opened, began probing, recovered, or returned to open without waiting for rejected traffic.
+- Default and named clients may share one listener, so adding client identity would create new naming,
+  configuration-disclosure, and metric-cardinality contracts.
+- A half-open reservation can end through local cancellation or failure before testing the provider;
+  reporting that path as probe failure would distort outage and recovery signals.
+
+Implications:
+
+- `AiCircuitBreakerEvent` exposes only validated previous state, current state, and reason enums.
+  Threshold, probe-start, probe-success, probe-failure, and probe-abandonment paths are distinct.
+- Transition delivery occurs synchronously with the breaker's synchronized state change. A listener
+  failure while reserving a probe releases that reservation because no caller receives its permit.
+- In-memory metrics retain a total and counts by reason; Micrometer uses bounded enum tags, and
+  OpenTelemetry emits an instantaneous span. None include client, operation, model, URL, policy,
+  status, exception, payload, or a live state value.
+- Disabled breakers emit nothing, and this unreleased work changes no coordinate, version, tag, or
+  Release.

@@ -15,25 +15,24 @@ metrics, tracing, and testing support first-class.
 
 ## Current Milestone
 
-Name: M16 - Bounded Generated Output
+Name: M17 - Circuit Breaker Transition Telemetry
 
-Status: completed (2026-08-12)
+Status: completed (2026-08-13)
 
 Goal:
 
-- Bound cumulative successful model output for one logical Chat or Responses call.
-- Apply the same content-safe limit to synchronous results and lazy streams.
-- Keep provider raw-body limits separate from application-visible output limits.
+- Expose historical circuit opening and recovery transitions without a live-state query API.
+- Keep event fields bounded and safe when one listener serves several clients.
+- Preserve accurate provider-recovery semantics when a half-open probe is abandoned locally.
 
 Completion criteria:
 
-- Chat and Responses synchronous results count generated text and tool-call arguments after parsing,
-  while provider error bodies remain governed by the existing buffered-body limit.
-- Chat and Responses streams count returned deltas cumulatively across events and close through the
-  existing stream failure path when the limit is exceeded.
-- Failures use a typed exception exposing only configured and observed byte counts.
-- Core and Spring Boot default and named clients configure independent `max-output-bytes` values
-  without coordinate, version, tag, or Release work.
+- Configured breakers emit validated enum-only events for open, half-open, close, probe failure, and
+  probe abandonment transitions; disabled breakers remain silent.
+- Events expose no client, operation, model, endpoint, policy, status, exception, or provider content.
+- Logging, in-memory snapshots, Micrometer, and OpenTelemetry translate the same historical signal.
+- Static review confirms transition emission remains atomic with state changes and adds no coordinate,
+  version, tag, Release, or live-state API work.
 
 ## M2 Audit Result
 
@@ -45,6 +44,9 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 
 ## Recent Progress
 
+- 2026-08-13: Added metadata-safe circuit-breaker transition events with validated state/reason
+  combinations. Logging, in-memory snapshots, Micrometer, and OpenTelemetry expose opening, probe,
+  recovery, and local-abandonment signals without client identity or a live breaker-state API.
 - 2026-08-12: Added a configurable 16 MiB default ceiling for cumulative generated Chat and
   Responses output. Synchronous results and lazy streams count application-visible UTF-8 text and
   tool-argument bytes without retaining content; overflow raises a metadata-only typed failure, and
@@ -203,6 +205,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 - Circuit breakers are process-local and shared across operations on one client. They do not
   coordinate application instances, and a failing provider capability can temporarily protect the
   client's other capabilities until the single recovery probe succeeds.
+- Circuit-breaker transition telemetry is historical and intentionally omits client identity; a
+  shared listener cannot attribute transitions to individual default or named clients.
 - Documentation can drift from implementation unless examples and verification commands remain part of normal Maven checks.
 - JUnit snippets in the testing guide are documentation rather than compiled test sources; the
   framework-neutral example and focused `FakeAiClientTest` coverage must remain aligned with them.
@@ -228,8 +232,8 @@ It was initially tracked in M3 and was later retained as optional compatibility 
 1. Record optional model-specific Embeddings compatibility evidence without credentials or vectors.
 2. Collect application feedback before promoting the example-owned pgvector seam into any reusable
    vector-store abstraction.
-3. Evaluate metadata-safe circuit transition telemetry before exposing any live breaker-state API or
-   named-client dimension.
+3. Collect operational feedback on circuit transition signals before adding client identity or any
+   live breaker-state API.
 
 ## Long-Term Goal Review
 

@@ -27,6 +27,7 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
     private long retryScheduledCount;
     private Duration totalRetryDelay = Duration.ZERO;
     private long retryBudgetExhaustedCount;
+    private long circuitBreakerTransitionCount;
     private long logicalCallCount;
     private long failedLogicalCallCount;
     private long queuedLogicalCallCount;
@@ -41,6 +42,7 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
     private final Map<RetryDelaySource, Long> retriesByDelaySource = new HashMap<>();
     private final Map<String, Long> logicalCallsByOperation = new HashMap<>();
     private final Map<AiCallOutcome, Long> logicalCallsByOutcome = new HashMap<>();
+    private final Map<AiCircuitBreakerTransitionReason, Long> circuitBreakerTransitionsByReason = new HashMap<>();
 
     /**
      * Creates an empty in-memory metrics listener.
@@ -97,6 +99,13 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
     }
 
     @Override
+    public synchronized void circuitBreakerStateChanged(AiCircuitBreakerEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        circuitBreakerTransitionCount++;
+        increment(circuitBreakerTransitionsByReason, event.reason());
+    }
+
+    @Override
     public synchronized void callCompleted(AiCallEvent event) {
         Objects.requireNonNull(event, "event must not be null");
         logicalCallCount++;
@@ -142,7 +151,9 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
                 totalQueueDuration,
                 logicalCallsByOperation,
                 logicalCallsByOutcome,
-                retryBudgetExhaustedCount);
+                retryBudgetExhaustedCount,
+                circuitBreakerTransitionCount,
+                circuitBreakerTransitionsByReason);
     }
 
     /**
@@ -160,6 +171,7 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
         retryScheduledCount = 0;
         totalRetryDelay = Duration.ZERO;
         retryBudgetExhaustedCount = 0;
+        circuitBreakerTransitionCount = 0;
         logicalCallCount = 0;
         failedLogicalCallCount = 0;
         queuedLogicalCallCount = 0;
@@ -174,6 +186,7 @@ public final class InMemoryAiMetricsListener implements AiEventListener {
         retriesByDelaySource.clear();
         logicalCallsByOperation.clear();
         logicalCallsByOutcome.clear();
+        circuitBreakerTransitionsByReason.clear();
     }
 
     private void addUsage(ChatUsage usage) {

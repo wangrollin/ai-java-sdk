@@ -152,6 +152,20 @@ public final class LoggingAiEventListener implements AiEventListener {
     }
 
     @Override
+    public void circuitBreakerStateChanged(AiCircuitBreakerEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        Level level = transitionLevel(event);
+        if (!logger.isLoggable(level)) {
+            return;
+        }
+        log(level, fields("ai.circuit.breaker.state.changed")
+                .add("previousState=" + event.previousState())
+                .add("currentState=" + event.currentState())
+                .add("reason=" + event.reason())
+                .toString());
+    }
+
+    @Override
     public void callCompleted(AiCallEvent event) {
         Objects.requireNonNull(event, "event must not be null");
         Level level = event.outcome() == AiCallOutcome.SUCCEEDED ? succeededLevel : failedLevel;
@@ -178,6 +192,14 @@ public final class LoggingAiEventListener implements AiEventListener {
 
     private static long millis(Duration duration) {
         return duration.toMillis();
+    }
+
+    private Level transitionLevel(AiCircuitBreakerEvent event) {
+        return switch (event.reason()) {
+            case FAILURE_THRESHOLD_REACHED, RECOVERY_PROBE_FAILED -> failedLevel;
+            case RECOVERY_PROBE_SUCCEEDED -> succeededLevel;
+            case RECOVERY_PROBE_STARTED, RECOVERY_PROBE_ABANDONED -> retryScheduledLevel;
+        };
     }
 
     private static String optional(String name, Object value) {

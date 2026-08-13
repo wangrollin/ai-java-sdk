@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 import io.wangrollin.ai.chat.ChatUsage;
 import io.wangrollin.ai.event.AiCallEvent;
+import io.wangrollin.ai.event.AiCircuitBreakerEvent;
 import io.wangrollin.ai.event.AiEventListener;
 import io.wangrollin.ai.event.AiFailureEvent;
 import io.wangrollin.ai.event.AiRequestEvent;
@@ -116,6 +117,18 @@ public final class MicrometerAiEventListener implements AiEventListener {
                 "stream", String.valueOf(event.stream()),
                 "status", statusTag(event.statusCode()));
         counter("retries.budget.exhausted", tags).increment();
+    }
+
+    @Override
+    public void circuitBreakerStateChanged(AiCircuitBreakerEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        // Enum-only tags keep cardinality bounded even when one listener is
+        // shared by several independently configured clients.
+        Tags tags = Tags.of(
+                "previous.state", event.previousState().name(),
+                "current.state", event.currentState().name(),
+                "reason", event.reason().name());
+        counter("circuit.breaker.transitions", tags).increment();
     }
 
     @Override

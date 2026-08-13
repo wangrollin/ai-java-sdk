@@ -105,10 +105,10 @@ public final class AiClient implements AiChatClient, AiResponseClient, AiEmbeddi
         this.requestFactory = new AiHttpRequestFactory(apiKey, baseUri, timeout, maxRequestBytes);
         this.providerAdapter = AiClientConfiguration.providerAdapter(
                 builder.provider == null ? providerPreset.provider() : builder.provider);
-        this.circuitBreaker = AiCircuitBreaker.configured(builder.circuitBreakerPolicy);
         this.concurrencyLimiter = AiConcurrencyLimiter.configured(builder.maxConcurrentCalls, builder.maxQueuedCalls);
         RetryPolicy retryPolicy = builder.retryPolicy == null ? RetryPolicy.none() : builder.retryPolicy;
         this.eventListener = builder.eventListener == null ? AiEventListener.NOOP : builder.eventListener;
+        this.circuitBreaker = AiCircuitBreaker.configured(builder.circuitBreakerPolicy, eventListener);
         AiPayloadDiagnosticsListener payloadDiagnosticsListener = builder.payloadDiagnosticsListener == null
                 ? AiPayloadDiagnosticsListener.NOOP
                 : builder.payloadDiagnosticsListener;

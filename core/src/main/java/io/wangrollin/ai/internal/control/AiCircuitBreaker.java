@@ -2,6 +2,10 @@ package io.wangrollin.ai.internal.control;
 
 import io.wangrollin.ai.client.CircuitBreakerPolicy;
 import io.wangrollin.ai.error.AiCircuitOpenException;
+import io.wangrollin.ai.event.AiCircuitBreakerEvent;
+import io.wangrollin.ai.event.AiCircuitBreakerState;
+import io.wangrollin.ai.event.AiCircuitBreakerTransitionReason;
+import io.wangrollin.ai.event.AiEventListener;
 
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -16,9 +20,10 @@ import java.util.function.Consumer;
  */
 public final class AiCircuitBreaker {
     private static final Permit UNTRACKED_PERMIT = new Permit();
-    private static final AiCircuitBreaker DISABLED = new AiCircuitBreaker(null);
+    private static final AiCircuitBreaker DISABLED = new AiCircuitBreaker(null, AiEventListener.NOOP);
 
     private final CircuitBreakerPolicy policy;
+    private final AiEventListener eventListener;
     private final long openDurationNanos;
     private State state = State.CLOSED;
     private int consecutiveFailures;
@@ -26,14 +31,16 @@ public final class AiCircuitBreaker {
     private long openedAtNanos;
     private boolean probeInFlight;
 
-    private AiCircuitBreaker(CircuitBreakerPolicy policy) {
+    private AiCircuitBreaker(CircuitBreakerPolicy policy, AiEventListener eventListener) {
         this.policy = policy;
+        this.eventListener = Objects.requireNonNull(eventListener, "eventListener must not be null");
         this.openDurationNanos = policy == null ? 0L : policy.openDuration().toNanos();
     }
 
     /** Resolves an optional policy while preserving a no-allocation disabled path. */
-    public static AiCircuitBreaker configured(CircuitBreakerPolicy policy) {
-        return policy == null ? DISABLED : new AiCircuitBreaker(policy);
+    public static AiCircuitBreaker configured(CircuitBreakerPolicy policy, AiEventListener eventListener) {
+        Objects.requireNonNull(eventListener, "eventListener must not be null");
+        return policy == null ? DISABLED : new AiCircuitBreaker(policy, eventListener);
     }
 
     /** Returns a permit that performs no circuit tracking for legacy executor callers. */
@@ -62,7 +69,20 @@ public final class AiCircuitBreaker {
                 throw rejected(requestDescription, rejectionListener);
             }
             probeInFlight = true;
-            return new Permit(this, generation, true, requestDescription, rejectionListener);
+            Permit permit = new Permit(this, generation, true, requestDescription, rejectionListener);
+            try {
+                emitTransition(
+                        AiCircuitBreakerState.OPEN,
+                        AiCircuitBreakerState.HALF_OPEN,
+                        AiCircuitBreakerTransitionReason.RECOVERY_PROBE_STARTED);
+                return permit;
+            } catch (RuntimeException | Error listenerFailure) {
+                // Lifecycle listeners run synchronously throughout the SDK. If
+                // one rejects this transition, release the reservation because
+                // no caller received the permit that would otherwise abandon it.
+                probeInFlight = false;
+                throw listenerFailure;
+            }
         }
     }
 
@@ -95,6 +115,10 @@ public final class AiCircuitBreaker {
             // Cancellation or another local failure did not test provider
             // recovery, so make another probe immediately eligible.
             probeInFlight = false;
+            emitTransition(
+                    AiCircuitBreakerState.HALF_OPEN,
+                    AiCircuitBreakerState.OPEN,
+                    AiCircuitBreakerTransitionReason.RECOVERY_PROBE_ABANDONED);
         }
     }
 
@@ -110,6 +134,12 @@ public final class AiCircuitBreaker {
             probeInFlight = false;
             generation++;
             openedAtNanos = System.nanoTime();
+            emitTransition(
+                    probe ? AiCircuitBreakerState.HALF_OPEN : AiCircuitBreakerState.CLOSED,
+                    AiCircuitBreakerState.OPEN,
+                    probe
+                            ? AiCircuitBreakerTransitionReason.RECOVERY_PROBE_FAILED
+                            : AiCircuitBreakerTransitionReason.FAILURE_THRESHOLD_REACHED);
         }
     }
 
@@ -119,7 +149,21 @@ public final class AiCircuitBreaker {
         if (state == State.OPEN) {
             state = State.CLOSED;
             generation++;
+            emitTransition(
+                    AiCircuitBreakerState.HALF_OPEN,
+                    AiCircuitBreakerState.CLOSED,
+                    AiCircuitBreakerTransitionReason.RECOVERY_PROBE_SUCCEEDED);
         }
+    }
+
+    private void emitTransition(
+            AiCircuitBreakerState previousState,
+            AiCircuitBreakerState currentState,
+            AiCircuitBreakerTransitionReason reason) {
+        eventListener.circuitBreakerStateChanged(new AiCircuitBreakerEvent(
+                previousState,
+                currentState,
+                reason));
     }
 
     private static AiCircuitOpenException rejected(

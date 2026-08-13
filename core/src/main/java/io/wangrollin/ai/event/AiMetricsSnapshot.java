@@ -35,6 +35,8 @@ import java.util.Map;
  * @param logicalCallsByOperation logical calls grouped by bounded SDK operation
  * @param logicalCallsByOutcome logical calls grouped by bounded terminal outcome
  * @param retryBudgetExhaustedCount retries suppressed by exhausted client budgets
+ * @param circuitBreakerTransitionCount circuit-breaker state transitions observed
+ * @param circuitBreakerTransitionsByReason transitions grouped by bounded reason
  */
 public record AiMetricsSnapshot(
         long startedCount,
@@ -60,7 +62,9 @@ public record AiMetricsSnapshot(
         Duration totalQueueDuration,
         Map<String, Long> logicalCallsByOperation,
         Map<AiCallOutcome, Long> logicalCallsByOutcome,
-        long retryBudgetExhaustedCount) {
+        long retryBudgetExhaustedCount,
+        long circuitBreakerTransitionCount,
+        Map<AiCircuitBreakerTransitionReason, Long> circuitBreakerTransitionsByReason) {
     /**
      * Creates a snapshot and defensively copies map fields.
      *
@@ -88,6 +92,8 @@ public record AiMetricsSnapshot(
      * @param logicalCallsByOperation logical calls grouped by operation
      * @param logicalCallsByOutcome logical calls grouped by outcome
      * @param retryBudgetExhaustedCount retries suppressed by exhausted client budgets
+     * @param circuitBreakerTransitionCount circuit-breaker transitions observed
+     * @param circuitBreakerTransitionsByReason transitions grouped by reason
      */
     public AiMetricsSnapshot {
         totalDuration = totalDuration == null ? Duration.ZERO : totalDuration;
@@ -103,6 +109,65 @@ public record AiMetricsSnapshot(
         retriesByDelaySource = Map.copyOf(retriesByDelaySource);
         logicalCallsByOperation = Map.copyOf(logicalCallsByOperation);
         logicalCallsByOutcome = Map.copyOf(logicalCallsByOutcome);
+        circuitBreakerTransitionsByReason = Map.copyOf(circuitBreakerTransitionsByReason);
+    }
+
+    /**
+     * Preserves the pre-circuit-transition constructor. New transition metrics
+     * default to empty values for callers that construct snapshots directly.
+     */
+    public AiMetricsSnapshot(
+            long startedCount,
+            long succeededCount,
+            long failedCount,
+            Duration totalDuration,
+            long promptTokens,
+            long completionTokens,
+            long totalTokens,
+            Map<String, Long> startedByOperation,
+            Map<String, Long> succeededByOperation,
+            Map<String, Long> failedByOperation,
+            Map<String, Long> terminalByModel,
+            Map<Integer, Long> terminalByStatusCode,
+            Map<String, Long> failuresByExceptionType,
+            long retryScheduledCount,
+            Duration totalRetryDelay,
+            Map<RetryDelaySource, Long> retriesByDelaySource,
+            long logicalCallCount,
+            long failedLogicalCallCount,
+            long queuedLogicalCallCount,
+            Duration totalLogicalCallDuration,
+            Duration totalQueueDuration,
+            Map<String, Long> logicalCallsByOperation,
+            Map<AiCallOutcome, Long> logicalCallsByOutcome,
+            long retryBudgetExhaustedCount) {
+        this(
+                startedCount,
+                succeededCount,
+                failedCount,
+                totalDuration,
+                promptTokens,
+                completionTokens,
+                totalTokens,
+                startedByOperation,
+                succeededByOperation,
+                failedByOperation,
+                terminalByModel,
+                terminalByStatusCode,
+                failuresByExceptionType,
+                retryScheduledCount,
+                totalRetryDelay,
+                retriesByDelaySource,
+                logicalCallCount,
+                failedLogicalCallCount,
+                queuedLogicalCallCount,
+                totalLogicalCallDuration,
+                totalQueueDuration,
+                logicalCallsByOperation,
+                logicalCallsByOutcome,
+                retryBudgetExhaustedCount,
+                0,
+                Map.of());
     }
 
     /**

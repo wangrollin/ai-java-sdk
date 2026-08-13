@@ -67,7 +67,8 @@ The SDK now includes the first production-oriented layers around that foundation
   fail-fast overload rejection.
 - [x] Optional success-refilled retry budgets that bound amplification across concurrent calls and
   expose metadata-safe exhaustion signals.
-- [x] Optional per-client circuit breakers that suppress first attempts during sustained outages.
+- [x] Optional per-client circuit breakers that suppress first attempts during sustained outages and
+  expose metadata-safe state-transition signals.
 - [x] Bounded serialized request bodies with an adjustable 16 MiB default and typed local failure.
 - [x] Bounded buffered response bodies with an adjustable 16 MiB default and typed overflow failure.
 - [x] Compilable examples for chat, streaming, responses, tool calling, diagnostics, metrics, and tests.
@@ -385,6 +386,16 @@ AiEventListener listener = new AiEventListener() {
     }
 
     @Override
+    public void circuitBreakerStateChanged(
+            io.wangrollin.ai.event.AiCircuitBreakerEvent event) {
+        System.out.printf(
+            "circuit=%s->%s reason=%s%n",
+            event.previousState(),
+            event.currentState(),
+            event.reason());
+    }
+
+    @Override
     public void callCompleted(io.wangrollin.ai.event.AiCallEvent event) {
         System.out.printf(
             "operation=%s outcome=%s duration=%s queue=%s%n",
@@ -419,8 +430,8 @@ AiChatClient loggedClient = AiClient.builder()
 
 For lightweight metrics without adding a telemetry dependency, attach `InMemoryAiMetricsListener`.
 It counts lifecycle attempts, terminal statuses, models, durations, token usage, retry-budget
-exhaustions, logical-call outcomes, and actual concurrency queue waits from the same safe event
-payloads.
+exhaustions, circuit-breaker transitions, logical-call outcomes, and actual concurrency queue waits
+from the same safe event payloads.
 
 ```java
 InMemoryAiMetricsListener metrics = InMemoryAiMetricsListener.create();
@@ -438,9 +449,10 @@ measuredClient.chat(ChatRequest.builder()
 
 AiMetricsSnapshot snapshot = metrics.snapshot();
 System.out.printf(
-    "attempts=%s retryBudgetExhaustions=%s logicalCalls=%s queuedCalls=%s%n",
+    "attempts=%s retryBudgetExhaustions=%s circuitTransitions=%s logicalCalls=%s queuedCalls=%s%n",
     snapshot.startedCount(),
     snapshot.retryBudgetExhaustedCount(),
+    snapshot.circuitBreakerTransitionCount(),
     snapshot.logicalCallCount(),
     snapshot.queuedLogicalCallCount());
 ```
@@ -454,7 +466,9 @@ The bridge records `ai.sdk.calls.duration` once per logical call and
 `ai.sdk.calls.queue.duration` only for calls that actually waited for a concurrency slot. Both use
 only bounded `operation`, `stream`, and `outcome` tags; the queue timer count can therefore be used
 as a saturation signal without a live, racy queue-depth gauge. Retry-budget pressure increments
-`ai.sdk.retries.budget.exhausted` with only operation, stream, and optional status tags.
+`ai.sdk.retries.budget.exhausted` with only operation, stream, and optional status tags. Circuit
+state changes increment `ai.sdk.circuit.breaker.transitions` with bounded previous-state,
+current-state, and reason tags.
 
 ```xml
 <dependency>
@@ -482,7 +496,8 @@ Applications that already export OpenTelemetry traces can add the optional bridg
 listener creates request-attempt spans plus one `ai.sdk.call.*` end-to-end span from the same safe
 lifecycle fields and avoids prompts, outputs, API keys, raw bodies, provider paths, base URLs,
 models, and diagnostic messages on logical-call spans by default. A suppressed retry creates an
-instantaneous `ai.sdk.retry.budget.exhausted` pressure span with the same bounded fields.
+instantaneous `ai.sdk.retry.budget.exhausted` pressure span with the same bounded fields. Each circuit
+transition creates an instantaneous `ai.sdk.circuit.breaker.transition` span containing only enums.
 
 ```xml
 <dependency>
@@ -686,6 +701,12 @@ serialization, payload diagnostics, or an HTTP attempt. After the open interval,
 becomes a half-open probe. A qualifying failure restarts the interval; any other provider response
 closes the circuit. Cancellation, deadlines, parsing failures, and local size limits do not alter
 the failure sequence. State is local to one `AiClient` and is not shared across application instances.
+
+A configured `AiEventListener` receives `AiCircuitBreakerEvent` for `CLOSED -> OPEN`,
+`OPEN -> HALF_OPEN`, and probe completion or abandonment. Events contain only the previous state,
+current state, and a bounded reason; they intentionally omit the client name, operation, model,
+endpoint, threshold, status, and exception. Logging, in-memory metrics, Micrometer, and OpenTelemetry
+consume these transitions as historical signals. The SDK does not expose a racy live-state query API.
 
 ## Request Body Limits
 

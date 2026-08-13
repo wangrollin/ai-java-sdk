@@ -61,6 +61,15 @@ public interface AiEventListener {
     }
 
     /**
+     * Called after a configured client circuit changes state. This event is a
+     * historical transition signal rather than a queryable live-state API.
+     *
+     * @param event bounded circuit-breaker transition metadata
+     */
+    default void circuitBreakerStateChanged(AiCircuitBreakerEvent event) {
+    }
+
+    /**
      * Called once when a complete logical SDK call ends. The duration covers
      * concurrency queueing, every HTTP attempt and retry delay, parsing, and a
      * returned stream's lifetime.

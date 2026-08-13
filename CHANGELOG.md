@@ -7,6 +7,8 @@ work on `main` uses the next `-SNAPSHOT` version until a release is prepared and
 
 ### Added
 
+- Metadata-safe circuit-breaker transition events with bounded state and reason enums, plus logging,
+  in-memory metrics, Micrometer, and OpenTelemetry integrations without a live state API.
 - An optional per-client circuit breaker with consecutive terminal-failure thresholds, a single
   half-open recovery probe, typed local rejection, and independent Spring Boot client settings.
 - Metadata-safe retry-budget exhaustion events with logging, in-memory metrics, Micrometer, and

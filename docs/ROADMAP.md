@@ -373,6 +373,26 @@ Outcome:
 - Spring Boot default and named clients bind independent `max-output-bytes` settings without
   coordinate, version, tag, or Release changes.
 
+## M17 - Circuit Breaker Transition Telemetry
+
+Status: completed (2026-08-13)
+
+Intent:
+
+- Make circuit opening and recovery observable without exposing a racy live-state API.
+- Preserve bounded cardinality and safe aggregation when default and named clients share a listener.
+- Distinguish probe success, failure, and local abandonment without treating local failures as
+  provider recovery results.
+
+Outcome:
+
+- `AiEventListener.circuitBreakerStateChanged(...)` emits enum-only transitions among `CLOSED`,
+  `OPEN`, and `HALF_OPEN`, with a bounded reason for threshold, probe, and abandonment paths.
+- Events omit client names, operations, models, endpoints, policies, statuses, exceptions, and
+  provider content; disabled breakers emit no transition signal.
+- Logging, in-memory snapshots, Micrometer counters, and OpenTelemetry spans consume the same
+  historical event without adding a live gauge, coordinate, version, tag, or Release.
+
 ## Later Candidate Milestones
 
 ### Spring Boot Production Integration
